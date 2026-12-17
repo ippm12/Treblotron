@@ -7,6 +7,7 @@
  */
 
 #include "vision/vision.hpp"
+#include "vision/training_capture.hpp"
 #include "detect/wire_calibration.hpp"
 #include "debug/scoped_timer.hpp"
 
@@ -133,6 +134,18 @@ static std::atomic<bool> f_initRunning{false};
 // system down when the count hits zero. Without this, a second init() would
 // overwrite f_initThread while the previous one was still joinable → terminate.
 static uint32_t          f_refCount = 0;
+
+static std::atomic<std::shared_ptr<training::Buffer>> f_training;
+
+void training::setTrainingBuffer(std::shared_ptr<Buffer> buffer)
+{
+    f_training.store(std::move(buffer));
+}
+
+bool training::active()
+{
+    return bool(f_training.load());
+}
 
 
 #ifdef TREBLOTRON_PASSTHROUGH_CAPTURE
@@ -316,6 +329,7 @@ static double nowSeconds()
 
 static void captureLoop(CameraSlot* slot)
 {
+    const std::string backend = slot->capture.getBackendName();
     cv::Mat frame;
     cv::Mat rgb;
 #ifndef TREBLOTRON_HAVE_LOCAL_INFERENCE
@@ -340,6 +354,23 @@ static void captureLoop(CameraSlot* slot)
             }
             if(!ok) continue;
 
+            auto trainingBuffer = f_training.load();
+            training::Frame sample;
+            if(trainingBuffer)
+            {
+                sample.received = training::nowNs();
+                sample.sequence = slot->frameSeq.load() + 1;
+                sample.backend = backend;
+                sample.device = slot->deviceIndex;
+                // V4L2 buffer timestamp / MSMF sample time. DirectShow
+                // exposes neither. Unsupported properties often return 0.
+                if(backend == "V4L2" || backend == "MSMF")
+                {
+                    const double ms = slot->capture.get(cv::CAP_PROP_POS_MSEC);
+                    if(ms > 0 && ms < 9e12) sample.deviceNs = std::llround(ms * 1e6);
+                }
+            }
+
 #ifdef TREBLOTRON_PASSTHROUGH_CAPTURE
             // With CAP_PROP_CONVERT_RGB=0 the V4L2 backend hands back the
             // sensor's compressed buffer as a single-row CV_8UC1 Mat. Confirm
@@ -348,6 +379,11 @@ static void captureLoop(CameraSlot* slot)
             // decoded BGR, and misreading that as JPEG would ship garbage.
             if(looksLikeJpeg(frame))
             {
+                if(trainingBuffer)
+                {
+                    sample.pixels = frame.clone();
+                    trainingBuffer->publish(slot->logicalIndex.load(), std::move(sample));
+                }
                 bool wasActive;
                 {
                     std::lock_guard<std::mutex> lock(slot->frameMutex);
@@ -421,6 +457,7 @@ static void captureLoop(CameraSlot* slot)
             {
                 std::lock_guard<std::mutex> lock(slot->frameMutex);
                 slot->latestRaw = rgb.clone();
+                if(trainingBuffer) sample.pixels = slot->latestRaw;
 #ifdef TREBLOTRON_PASSTHROUGH_CAPTURE
                 slot->passthroughActive.store(false, std::memory_order_release);
 #endif
@@ -439,6 +476,8 @@ static void captureLoop(CameraSlot* slot)
 #endif
                 slot->frameSeq.fetch_add(1, std::memory_order_release);
             }
+            if(trainingBuffer)
+                trainingBuffer->publish(slot->logicalIndex.load(), std::move(sample));
         }
 
         slot->timings.nextFrame();

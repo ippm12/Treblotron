@@ -11,6 +11,7 @@
 #include "detect/inference_capture.hpp"
 #include "detect/wire_calibration.hpp"
 #include "vision/vision_settings.hpp"
+#include "vision/training_capture.hpp"
 
 #include <opencv2/core.hpp>
 
@@ -151,6 +152,7 @@ void LocalVisionSource::inferenceLoop()
     uint32_t sequence = 0;
     std::future<void> lastAutoSave;
     auto settings = getVisionSettings();
+    bool trainingMode = false;
 
     const float* segPlanes[EXPECTED_CAMERA_COUNT] = {};
 
@@ -167,8 +169,10 @@ void LocalVisionSource::inferenceLoop()
             m_detector.applyTuning(settings.tuning);
         }
 
-        if(m_resetRequested.exchange(false, std::memory_order_acq_rel))
+        const bool manual = training::active();
+        if(m_resetRequested.exchange(false, std::memory_order_acq_rel) || manual != trainingMode)
         {
+            trainingMode = manual;
             m_detector.reset();
             m_detections.reset();
         }
@@ -179,6 +183,7 @@ void LocalVisionSource::inferenceLoop()
         const uint32_t camCount = getCameraCount();
         bool haveCalibratedFrame = false;
         bool fresh = false;
+        auto sequences = lastSequences;
         for(uint32_t i = 0; i < EXPECTED_CAMERA_COUNT; i++)
         {
             rawMats[i] = cv::Mat();
@@ -187,12 +192,33 @@ void LocalVisionSource::inferenceLoop()
             uint64_t frameSequence = 0;
             if(!getInferenceCameraFrame(i, rawMats[i], segStorage[i], frameSequence)) continue;
             segPlanes[i] = segStorage[i].empty() ? nullptr : segStorage[i].ptr<float>();
+            if(manual)
+            {
+                sequences[i] = frameSequence;
+                continue;
+            }
             if(!isCameraCalibrated(i)) continue;
             haveCalibratedFrame = true;
             if(frameSequence != lastSequences[i]) fresh = true;
             lastSequences[i] = frameSequence;
         }
 
+        if(manual)
+        {
+            // Palm inference rotates through the views. Never confirm a
+            // cached exposure again just because another camera advanced.
+            bool allFresh = true;
+            for(unsigned i = 0; i < sequences.size(); ++i)
+                if(sequences[i] == lastSequences[i]) allFresh = false;
+            if(!allFresh)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(3));
+                continue;
+            }
+            lastSequences = sequences;
+            if(m_detector.observePickup(rawMats)) m_detections.publish({}, true);
+            continue;
+        }
         if(!fresh)
         {
             // Feeding the same exposures back into debounce would count them twice.

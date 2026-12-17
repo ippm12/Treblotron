@@ -320,6 +320,27 @@ if(TREBLOTRON_BUILD_APP)
     add_executable(${PRJ_NAME} startup.cpp ${TREBLOTRON_WIN_RESOURCES})
     treblotron_configure_target(${PRJ_NAME})
 
+    # Training manifests require exact integer strings, nulls and UTF-8.
+    find_package(jsoncpp CONFIG QUIET)
+    if(TARGET JsonCpp::JsonCpp)
+        target_link_libraries(${PRJ_NAME} PRIVATE JsonCpp::JsonCpp)
+    else()
+        include(FetchContent)
+        FetchContent_Declare(jsoncpp
+            GIT_REPOSITORY https://github.com/open-source-parsers/jsoncpp.git
+            GIT_TAG 1.9.6)
+        set(JSONCPP_WITH_TESTS OFF CACHE BOOL "")
+        set(JSONCPP_WITH_POST_BUILD_UNITTEST OFF CACHE BOOL "")
+        FetchContent_MakeAvailable(jsoncpp)
+        target_link_libraries(${PRJ_NAME} PRIVATE jsoncpp_static)
+    endif()
+    if(WIN32)
+        target_link_libraries(${PRJ_NAME} PRIVATE bcrypt)
+    else()
+        find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+        target_link_libraries(${PRJ_NAME} PRIVATE OpenSSL::Crypto)
+    endif()
+
     set(APP_MODULES_LIST "debug" "frame" "dart" "players" "game_lib" "games"
                          "detect" "net" "vision")
     foreach(lib IN LISTS APP_MODULES_LIST)

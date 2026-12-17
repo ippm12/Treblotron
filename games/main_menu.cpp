@@ -12,6 +12,7 @@
 #include "detect/wire_calibration.hpp"
 #include "calibration.hpp"
 #include "vision_debug.hpp"
+#include "training_screen.hpp"
 #include "game_lib/game_registry.hpp"
 #include "game_lib/game_manager.hpp"
 #include "game_lib/components/render_shape.hpp"
@@ -125,6 +126,9 @@ Status MainMenu::init(FrameID frameId)
     // has at least the detection settings to offer.
     if(visionHasDetector()) m_cards.push_back({CardType::Vision, 0});
     m_cards.push_back({CardType::Calibration, 0});
+#ifndef TREBLOTRON_USE_SIM
+    m_cards.push_back({CardType::TrainingCapture, 0});
+#endif
     m_cards.push_back({CardType::VisionDebug, 0});
 
     const auto& games = getRegisteredGames();
@@ -407,6 +411,10 @@ void MainMenu::openCard()
         loadGame(std::make_shared<CalibrationScreen>());
 #endif
     }
+    else if(card.type == CardType::TrainingCapture)
+    {
+        loadGame(std::make_shared<TrainingScreen>());
+    }
     else if(card.type == CardType::VisionDebug)
     {
         loadGame(std::make_shared<VisionDebugScreen>());
@@ -579,6 +587,11 @@ void MainMenu::renderCardGrid()
             {
                 cardTitle = "Calibration";
                 cardDesc  = "Camera setup & data collection";
+            }
+            else if(card.type == CardType::TrainingCapture)
+            {
+                cardTitle = "Training Capture";
+                cardDesc = "Manual three-camera visits";
             }
             else if(card.type == CardType::VisionDebug)
             {

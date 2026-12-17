@@ -131,6 +131,10 @@ names each point and shows it on a diagram, so you are not guessing which
 corner it means. It takes a few minutes, and you only do it again if a camera
 moves.
 
+For manual dataset collection, open **Training Capture** on a camera build.
+See [capture controls, evidence setup and validation](docs/training-capture.md).
+You can save native frames before alignment is ready.
+
 Menus and games take a keyboard or a controller. Controllers are picked up
 while the app is running, and the on-screen button prompts switch to match
 whichever you used last, so a box by the board can be driven with a gamepad and
@@ -530,6 +534,8 @@ locally, and the headless server detecting on behalf of a remote client.
 
 Toolchain: MSYS2 mingw64 g++ with C++23, CMake 3.22+, Ninja. Expect the first
 build to take a while — OpenCV is a submodule and is compiled from source.
+Application builds use JsonCpp (installed CMake package or fetched at configure
+time) and Windows BCrypt or OpenSSL Crypto (`libssl-dev` on Debian).
 
 **Releases.** A release is four artifacts:
 

@@ -66,6 +66,25 @@ constexpr bool testCollection() {
 
 int main() {
     static_assert(testCollection());
+    {
+        // Manual training uses the configured number of fresh palm positives,
+        // in addition to the hand and quiet timers, without any dart peaks.
+        using State = DartCollectionState;
+        using Hand = State::Hand;
+        using Action = State::Action;
+        State pickup;
+        auto sample = [&](int ms, Hand hand) {
+            return pickup.update(hand, false, State::Clock::time_point{} +
+                                 std::chrono::milliseconds(ms), 100, 500, 3);
+        };
+        assert(sample(0, Hand::Observed)==Action::SuppressDarts);
+        assert(sample(110, Hand::Cached)==Action::SuppressDarts);
+        assert(sample(125, Hand::Observed)==Action::SuppressDarts);
+        assert(sample(160, Hand::Observed)==Action::StartedRemoving);
+        assert(sample(170, Hand::Absent)==Action::SuppressDarts);
+        assert(sample(669, Hand::Absent)==Action::SuppressDarts);
+        assert(sample(670, Hand::Absent)==Action::FinishedRemoving);
+    }
     // Two trips to the board. The leftover dart is visible for three full
     // hold periods between trips; none of those frames may end the turn.
     DartCollectionState collection;

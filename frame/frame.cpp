@@ -17,6 +17,7 @@
 typedef struct
 {
     bool active;
+    bool suppressKeyRepeat;
     SDL_Window* win;
     SDL_Renderer* rend;
     SDL_WindowID id;
@@ -71,6 +72,7 @@ Status initializeFrameModule()
     for(int i = 0; i < MAX_NUM_FRAMES; i++)
     {
         f_frames[i].active = false;
+        f_frames[i].suppressKeyRepeat = false;
         f_frames[i].win = nullptr;
         f_frames[i].rend = nullptr;
         f_frames[i].id = 0;
@@ -470,7 +472,8 @@ bool pollFrames()
                     f_lastInputDevice = InputDevice::Keyboard;
                 }
                 FrameID fid = convertSDLWindowIdToInternal(evt.key.windowID);
-                if(fid != INVALID_FRAME_ID && f_keyHandlers[fid])
+                if(fid != INVALID_FRAME_ID && f_keyHandlers[fid] &&
+                   !(evt.key.repeat && f_frames[fid].suppressKeyRepeat))
                 {
                     f_keyHandlers[fid](fid, evt.key.key, evt.type == SDL_EVENT_KEY_DOWN);
                 }
@@ -647,6 +650,11 @@ void unregisterFrameClickHandler(FrameID frameId)
     }
 }
 
+
+void setFrameKeyRepeat(FrameID frameId, bool enabled)
+{
+    if(frameId < MAX_NUM_FRAMES) f_frames[frameId].suppressKeyRepeat = !enabled;
+}
 
 Status registerFrameKeyHandler(FrameID frameId, FrameKeyCallback callback)
 {

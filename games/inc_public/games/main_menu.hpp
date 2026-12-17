@@ -28,6 +28,7 @@ enum class CardType
     Vision,
     Calibration,
     VisionDebug,
+    TrainingCapture,
     Game,
     Exit
 };

@@ -12,11 +12,12 @@ struct DartCollectionState {
     Mode mode = Mode::Detecting;
     bool boardClear = true;
     bool handWasPresent = false;
+    int observations = 0;
     Clock::time_point handSince{};
     std::optional<Clock::time_point> quietSince;
 
     constexpr Action update(Hand hand, bool peak, Clock::time_point now,
-                            int handEnterMs, int clearHoldMs) {
+                            int handEnterMs, int clearHoldMs, int requiredObservations = 1) {
         if(mode == Mode::Removing) {
             if(hand != Hand::Absent || peak) {
                 quietSince.reset();
@@ -35,8 +36,10 @@ struct DartCollectionState {
             // A previous camera's positive still suppresses tracking while the
             // other views rotate through, but cannot confirm its own debounce.
             if(hand == Hand::Cached) return Action::SuppressDarts;
-            if(!handWasPresent) { handWasPresent = true; handSince = now; }
-            if(now - handSince >= std::chrono::milliseconds(handEnterMs)) {
+            if(!handWasPresent) { handWasPresent = true; handSince = now; observations = 0; }
+            ++observations;
+            if(observations >= requiredObservations &&
+               now - handSince >= std::chrono::milliseconds(handEnterMs)) {
                 mode = Mode::Removing;
                 // A deliberate collection also ends a turn of bounce-outs.
                 boardClear = false;
