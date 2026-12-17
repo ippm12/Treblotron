@@ -21,7 +21,8 @@ Settings, calibration and captures are stored per user, not next to the program:
 - **Linux** — `~/.local/share/treblotron/`
 
 ```
-config/wire_calibration.txt   the 120 points you clicked; the valuable one
+config/board_alignment.json   accepted automatic rig and active mode
+config/wire_calibration.txt   independent manual points
 config/vision.txt             detection thresholds
 config/server.txt             inference server address
 logs/                         one file per subsystem
@@ -111,7 +112,7 @@ no cross-compilation setup in this repo.
 
 ```bash
 sudo apt install -y build-essential cmake ninja-build git dpkg-dev \
-                    libsdl3-dev libgl1-mesa-dev
+                    libsdl3-dev libgl1-mesa-dev libssl-dev libjsoncpp-dev
 
 git clone --recurse-submodules https://github.com/ippm12/Treblotron.git treblotron
 cd treblotron
@@ -165,16 +166,62 @@ install and nothing to calibrate.
 
 ## Calibrating the board
 
-This is the one step that cannot be skipped, and the one that determines how
-accurate scoring is. Treblotron cannot score anything until it knows where the
-board is in each camera's view.
+### Automatic alignment
 
-You click **40 points per camera**: the 20 outer-triple-ring wire
-intersections, then the 20 outer-double-ring ones, going clockwise from the
-wire between 20 and 1. Three cameras, so 120 clicks. It takes a few minutes and
-only has to be done once — as long as the cameras do not move afterwards.
+At startup the app checks the saved setup. If it needs attention, the opening
+panel shows the camera count and recovery options. Press **Enter** to open
+Board Alignment, **M** for manual wires, or another key to explore the menu.
+Automatic fitting waits for you to open the screen. If fewer than three
+cameras are present, reconnect them and restart the app. Camera games return
+to setup when no calibrated live view is available. Settings, player management
+and training capture remain accessible without an accepted alignment.
 
-1. Main menu → **Calibration**.
+1. Clear the board. Each camera needs an unmirrored 1280 × 720 view of the
+   whole scoring face, red bull and numbers. Let focus and exposure settle.
+2. Open **Board Alignment**. Each visit takes fresh images and fits all three
+   views. The last accepted automatic fit supplies the starting geometry and
+   orientation when the camera order, pose and printed band still match.
+3. On first use or if prompted, locate the printed 20 on camera 0. Click
+   **inside the dark single bed of 20**, away from the number, bands and wires.
+   The software matches the other two views automatically.
+4. Check 20 at the top, 1 then 18 clockwise, 6 right, 3 bottom and 11 left.
+   Use **Tab** to cycle, **1–3** for individual cameras, **4** for the RGB
+   agreement view, and **G** to toggle guides. Gray marks missing coverage.
+   Look for splits at the scoring wires. Raised numbers can differ across views.
+5. **Enter** or **Accept all** rechecks the live images and saves the three
+   cameras together. **Esc** leaves without accepting a candidate. Use **C**
+   to correct a mistaken click or **R** to recapture and refit.
+
+**Start over** (click the blue button, press **S**, or use the left gamepad
+shoulder) takes fresh images, ignores both the saved geometry and the remembered
+20 for this attempt, and asks you to click 20 again. Use it after a failure
+or if a preview looks suspect. It never deletes your last good alignment.
+Regular **Fresh frames** (**R**) tries the saved solution again.
+
+A wrong dark wedge can turn all three views together. A mirror applied to
+every feed can also fool agreement checks. Always verify the actual printed
+order. After a camera swap, focus change or movement, realign before playing.
+If a fit fails, check the indicated camera for obstructions, glare, blur and
+clipped numbers. A failed attempt leaves the saved rig untouched.
+
+Startup checks a saved automatic rig against the live setup before scoring.
+If it fails that check, run alignment again. Windows camera indices can change
+across boots. The app also compares the printed band and board geometry,
+but these checks cannot establish a physical serial number.
+
+**Network play** requires matching protocol 6 builds of both the client and
+server. Accepting an alignment reconnects the client with the new geometry.
+See [model details and validation](board-alignment.md) and
+[training capture compatibility](training-capture.md#setup-and-evidence).
+
+### Manual wire fallback
+
+Automatic alignment never overwrites the old wire file. An existing wire-only
+installation can still score using its saved points. Selecting manual mode
+activates those points and keeps the last automatic rig for a later refit.
+Opening Board Alignment always starts the automatic flow.
+
+1. Main menu → **Board Alignment** → **Manual wires** or **M**.
 2. Pick a camera. The live preview shows what it sees.
 3. Click the intersection the panel on the right asks for, then the next, until
    all 40 are placed.
@@ -258,8 +305,8 @@ flight can briefly look like it landed.
 
 **Turns end early.** Raise *Board clear delay*.
 
-**Scores land in the wrong segment.** Recalibrate the camera that sees that
-part of the board best.
+**Scores land in the wrong segment.** Open Board Alignment, check 20 and
+the clockwise sequence, then inspect guides in each view before accepting.
 
 **Nothing starts on Windows.** Check `%LOCALAPPDATA%\Treblotron\logs\`. The
 first line of `treblotron_0_Main.log` names the version and the data directory.

@@ -10,8 +10,9 @@
 #include "game_lib/palette.hpp"
 #include "vision/vision_link.hpp"
 #include "detect/wire_calibration.hpp"
-#include "calibration.hpp"
+#include "alignment_screen.hpp"
 #include "vision_debug.hpp"
+#include "training_screen.hpp"
 #include "game_lib/game_registry.hpp"
 #include "game_lib/game_manager.hpp"
 #include "game_lib/components/render_shape.hpp"
@@ -125,6 +126,9 @@ Status MainMenu::init(FrameID frameId)
     // has at least the detection settings to offer.
     if(visionHasDetector()) m_cards.push_back({CardType::Vision, 0});
     m_cards.push_back({CardType::Calibration, 0});
+#ifndef TREBLOTRON_USE_SIM
+    m_cards.push_back({CardType::TrainingCapture, 0});
+#endif
     m_cards.push_back({CardType::VisionDebug, 0});
 
     const auto& games = getRegisteredGames();
@@ -165,22 +169,17 @@ void MainMenu::update(float /*deltaTime*/)
     // calibrated, and there is no other moment where the program would say so:
     // an uncalibrated system looks exactly like a working one until darts stop
     // registering.
-    if(!m_firstRunChecked)
+    if(!m_firstRunChecked && m_state==MenuState::CardGrid && !alignment::cameraSetupPending())
     {
         m_firstRunChecked = true;
 
         if(visionHasDetector())
         {
-            bool anyCalibrated = false;
-            for(uint32_t cam = 0; cam < EXPECTED_CAMERA_COUNT; cam++)
-            {
-                if(isCameraCalibrated(cam)) { anyCalibrated = true; break; }
-            }
-            m_showFirstRun = !anyCalibrated;
+            m_showFirstRun = !alignment::scoringReady() || alignment::setupFailed();
             if(m_showFirstRun)
             {
                 LOG_INFO(GAME_MANAGER_LOG_ID,
-                         "No calibrated camera — showing first-run setup panel");
+                         "Check camera setup — showing board alignment panel");
             }
         }
     }
@@ -404,8 +403,17 @@ void MainMenu::openCard()
 #ifdef TREBLOTRON_USE_SIM
         m_showSimWarning = true;
 #else
-        loadGame(std::make_shared<CalibrationScreen>());
+        loadGame(std::make_shared<AlignmentScreen>());
 #endif
+    }
+    else if(card.type == CardType::TrainingCapture)
+    {
+        if(alignment::cameraSetupPending())
+        {
+            m_showFirstRun=true;
+            return;
+        }
+        loadGame(std::make_shared<TrainingScreen>());
     }
     else if(card.type == CardType::VisionDebug)
     {
@@ -440,14 +448,17 @@ void MainMenu::openCard()
 
 void MainMenu::handleCardGridKey(uint32_t keycode)
 {
-    // First-run panel takes the whole keyboard while it is up: Enter goes to
-    // calibration, anything else dismisses it for this session.
+    // Opening setup is deliberate. A missing board should never trigger a solve.
     if(m_showFirstRun)
     {
         m_showFirstRun = false;
-        if(keycode == SDLK_RETURN || keycode == SDLK_KP_ENTER)
+        if(keycode==SDLK_M && !alignment::cameraSetupPending())
         {
-            loadGame(std::make_shared<CalibrationScreen>());
+            openManualWireCalibration();
+        }
+        else if(keycode == SDLK_RETURN || keycode == SDLK_KP_ENTER)
+        {
+            loadGame(std::make_shared<AlignmentScreen>());
         }
         return;
     }
@@ -577,8 +588,13 @@ void MainMenu::renderCardGrid()
             }
             else if(card.type == CardType::Calibration)
             {
-                cardTitle = "Calibration";
-                cardDesc  = "Camera setup & data collection";
+                cardTitle = "Board Alignment";
+                cardDesc  = "Automatic fit or manual wires";
+            }
+            else if(card.type == CardType::TrainingCapture)
+            {
+                cardTitle = "Training Capture";
+                cardDesc = "Manual three-camera visits";
             }
             else if(card.type == CardType::VisionDebug)
             {
@@ -778,7 +794,7 @@ void MainMenu::renderCardGrid()
         renderQueueAdd(fid, overlay);
 
         const float panelW = 1080.0f;
-        const float panelH = 400.0f;
+        const float panelH = 495.0f;
         const float panelX = (WINDOW_W - panelW) * 0.5f;
         const float panelY = (WINDOW_H - panelH) * 0.5f - 45.0f;
 
@@ -809,24 +825,29 @@ void MainMenu::renderCardGrid()
             t->m_y        = y;
             int w = 0, h = 0;
             if(metrics) TTF_GetStringSize(metrics, s.c_str(), 0, &w, &h);
-            t->m_x = panelX + (panelW - w) * 0.5f;
+            t->m_scaleX=t->m_scaleY=std::min(1.f,(panelW-70)/std::max(1,w));
+            t->m_x = panelX + (panelW - w*t->m_scaleX) * 0.5f;
             renderQueueAdd(fid, t);
         };
 
-        centred("Set up your board", m_cardFontId, cardFont, panelY + 34.0f,
+        centred("Board Alignment", m_cardFontId, cardFont, panelY + 28.0f,
                 {255, 255, 255});
-        centred("Treblotron cannot score until it knows where the board is.",
-                m_smallFontId, smallFont, panelY + 96.0f, {180, 180, 190});
+        const bool ready=alignment::scoringReady();
+        centred(ready ? "Previous calibration retained. Check before playing." :
+                        "Check the live cameras and calibration before scoring.",
+                m_smallFontId, smallFont, panelY + 84.0f, {180, 180, 190});
 
         const uint32_t cams = getCameraCount();
         const std::string camLine =
             "Cameras detected:  " + std::to_string(cams) + " of "
             + std::to_string(EXPECTED_CAMERA_COUNT);
-        centred(camLine, m_smallFontId, smallFont, panelY + 150.0f,
+        centred(camLine, m_smallFontId, smallFont, panelY + 142.0f,
                 cams >= EXPECTED_CAMERA_COUNT ? Palette::CONFIRM
                                               : Palette::WARNING);
 
-        centred("Board calibration:  not done yet", m_smallFontId, smallFont,
+        centred(alignment::cameraSetupPending() ? "Checking cameras..." :
+                alignment::setupFailed() ? "Alignment check failed. Retry or choose Start over." :
+                "No usable alignment yet.", m_smallFontId, smallFont,
                 panelY + 192.0f, {255, 200, 80});
 
         if(visionUsesRemoteServer())
@@ -835,17 +856,18 @@ void MainMenu::renderCardGrid()
             centred("Inference server:  " + (address.empty()
                         ? std::string("not set - use the Vision card")
                         : address),
-                    m_smallFontId, smallFont, panelY + 234.0f,
+                    m_smallFontId, smallFont, panelY + 242.0f,
                     address.empty() ? Palette::WARNING : Palette::CONFIRM);
         }
 
-        centred("Calibration takes a few minutes and only has to be done once,",
-                m_smallFontId, smallFont, panelY + 290.0f, {140, 140, 150});
-        centred("as long as the cameras do not move.",
-                m_smallFontId, smallFont, panelY + 322.0f, {140, 140, 150});
+        centred(cams<3 ? "Connect three cameras and restart for automatic fitting." :
+                         "Clear the board and check all three views.",
+                m_smallFontId, smallFont, panelY + 306.0f, {200, 200, 210});
+        centred("Enter    Board Alignment       M    Manual wires",
+                m_smallFontId, smallFont, panelY + 371.0f, {142, 211, 255});
 
-        centred("Enter to calibrate now      any other key to explore first",
-                m_smallFontId, smallFont, panelY + panelH - 42.0f,
+        centred("Any other key    Explore menu and Training Capture",
+                m_smallFontId, smallFont, panelY + 427.0f,
                 {200, 200, 210});
     }
 }
@@ -912,6 +934,12 @@ void MainMenu::handleGameSettingsKey(uint32_t keycode)
         case SDLK_KP_ENTER:
             if(m_settingsCursor == settingCount)
             {
+                if(visionHasDetector() && !alignment::scoringReady())
+                {
+                    m_state=MenuState::CardGrid;
+                    m_showFirstRun=true;
+                    return;
+                }
                 // Check if there are any players
                 if(getPlayerCount() == 0)
                 {

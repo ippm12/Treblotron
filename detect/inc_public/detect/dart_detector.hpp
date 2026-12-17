@@ -169,6 +169,10 @@ class DartDetector
         /** Drop all candidate/confirmed dart state and return to Detecting. */
         void reset();
 
+        // Training mode only. Observe pickup on fresh raw frames without
+        // segmentation, a board transform or a dart heatmap.
+        bool observePickup(const std::array<cv::Mat, EXPECTED_CAMERA_COUNT>& rawFrames);
+
         /** Latched state on the inference thread, including across resumed sessions. */
         bool isBoardClear() const;
 

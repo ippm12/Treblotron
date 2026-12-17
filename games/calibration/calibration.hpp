@@ -32,6 +32,7 @@ class CalibrationScreen : public Game
         void render() override;
         void shutdown() override;
         bool isPauseable() const override;
+        uint8_t getMaxPlayers() const override { return 0; }
 
         void onKeyDown(uint32_t keycode) override;
         void onGamepadButton(uint8_t button, bool pressed) override;

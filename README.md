@@ -125,11 +125,15 @@ Clickable dartboard instead of cameras. Every game playable.
 </tr>
 </table>
 
-Whichever you pick, you have to calibrate once. That means clicking 40 wire
-intersections per camera so the software knows where the board is. The screen
-names each point and shows it on a diagram, so you are not guessing which
-corner it means. It takes a few minutes, and you only do it again if a camera
-moves.
+For live cameras, clear the board and open [Board Alignment](docs/SETUP.md#calibrating-the-board).
+On first use, click inside the dark single 20 on camera 0. Review the three
+aligned views and accept them together. Reopening alignment fits fresh images
+and remembers 20 when the setup still matches. Manual wire calibration is
+available from the same screen.
+
+For manual dataset collection, open **Training Capture** on a camera build.
+See [capture controls, evidence setup and validation](docs/training-capture.md).
+You can save native frames before alignment is ready.
 
 Menus and games take a keyboard or a controller. Controllers are picked up
 while the app is running, and the on-screen button prompts switch to match
@@ -530,6 +534,8 @@ locally, and the headless server detecting on behalf of a remote client.
 
 Toolchain: MSYS2 mingw64 g++ with C++23, CMake 3.22+, Ninja. Expect the first
 build to take a while — OpenCV is a submodule and is compiled from source.
+Application builds use JsonCpp (installed CMake package or fetched at configure
+time) and Windows BCrypt or OpenSSL Crypto (`libssl-dev` on Debian).
 
 **Releases.** A release is four artifacts:
 

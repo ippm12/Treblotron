@@ -102,6 +102,9 @@ typedef std::function<void(FrameID, uint32_t, bool)> FrameKeyCallback;
  */
 Status registerFrameKeyHandler(FrameID frameId, FrameKeyCallback callback);
 
+/** Disable SDL key auto-repeat for screens requiring distinct physical presses. */
+void setFrameKeyRepeat(FrameID frameId, bool enabled);
+
 /**
  * Remove the key handler for a specific frame.
  */

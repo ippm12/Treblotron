@@ -7,6 +7,7 @@
 #include "detect/wire_calibration.hpp"
 #include "detect/inference_capture.hpp"
 #include <mutex>
+#include <atomic>
 #include "dart/dart_defs.hpp"
 
 #include <opencv2/core.hpp>
@@ -65,6 +66,30 @@ struct WireCalibrationSlot
 
 static std::mutex f_calibrationMutex;
 static std::array<WireCalibrationSlot, EXPECTED_CAMERA_COUNT> f_slots;
+static std::optional<board::Models> f_models;
+static board::Maps f_maps;
+static bool f_legacy = true;
+static std::atomic<uint64_t> f_generation{0};
+
+uint64_t calibrationGeneration() { return f_generation.load(); }
+
+void activateBoardAlignment(const board::Models& models, board::Maps maps)
+{
+    std::lock_guard lock(f_calibrationMutex);
+    f_maps=std::move(maps);
+    f_models=models;
+    f_legacy=false;
+    ++f_generation;
+}
+
+void selectWireCalibration(bool enabled)
+{
+    std::lock_guard lock(f_calibrationMutex);
+    f_models.reset();
+    f_maps={};
+    f_legacy=enabled;
+    ++f_generation;
+}
 static std::array<cv::Point2f, WIRE_POINTS_PER_CAMERA> f_templatePoints;
 static bool f_initialized = false;
 
@@ -127,6 +152,7 @@ void initializeWireCalibration()
 
 void shutdownWireCalibration()
 {
+    selectWireCalibration();
     std::lock_guard<std::mutex> lock(f_calibrationMutex);
     for(auto& slot : f_slots)
     {
@@ -205,6 +231,7 @@ static void recomputeHomography(uint32_t camIndex)
 
 uint32_t getWirePointCount(uint32_t camIndex)
 {
+    std::lock_guard lock(f_calibrationMutex);
     if(camIndex >= EXPECTED_CAMERA_COUNT) return 0;
     return static_cast<uint32_t>(f_slots[camIndex].points.size());
 }
@@ -212,8 +239,9 @@ uint32_t getWirePointCount(uint32_t camIndex)
 
 bool isCameraCalibrated(uint32_t camIndex)
 {
+    std::lock_guard lock(f_calibrationMutex);
     if(camIndex >= EXPECTED_CAMERA_COUNT) return false;
-    return f_slots[camIndex].calibrated;
+    return f_models.has_value() || (f_legacy && f_slots[camIndex].calibrated);
 }
 
 
@@ -233,6 +261,7 @@ void addWirePoint(uint32_t camIndex, float srcX, float srcY)
     if(slot.points.size() == WIRE_POINTS_PER_CAMERA)
     {
         recomputeHomography(camIndex);
+        ++f_generation;
     }
 }
 
@@ -246,6 +275,7 @@ void undoLastWirePoint(uint32_t camIndex)
     if(!slot.points.empty())
     {
         slot.points.pop_back();
+        ++f_generation;
         slot.homography.release();
         slot.remapXY.release();
         slot.remapFrac.release();
@@ -260,6 +290,7 @@ void clearWirePoints(uint32_t camIndex)
     if(camIndex >= EXPECTED_CAMERA_COUNT) return;
 
     WireCalibrationSlot& slot = f_slots[camIndex];
+    ++f_generation;
     slot.points.clear();
     slot.homography.release();
     slot.remapXY.release();
@@ -270,6 +301,7 @@ void clearWirePoints(uint32_t camIndex)
 
 bool getWirePoint(uint32_t camIndex, uint32_t pointIndex, float& outX, float& outY)
 {
+    std::lock_guard lock(f_calibrationMutex);
     if(camIndex >= EXPECTED_CAMERA_COUNT) return false;
 
     const WireCalibrationSlot& slot = f_slots[camIndex];
@@ -313,6 +345,7 @@ bool getWireTarget(uint32_t pointIndex, WireTarget& out)
 
 bool getNextWireTarget(uint32_t camIndex, WireTarget& out)
 {
+    std::lock_guard lock(f_calibrationMutex);
     if(camIndex >= EXPECTED_CAMERA_COUNT) return false;
 
     return getWireTarget(getWirePointCount(camIndex), out);
@@ -323,43 +356,52 @@ bool getNextWireTarget(uint32_t camIndex, WireTarget& out)
 // Warping
 // ============================================================================
 
-bool warpCameraFrame(uint32_t camIndex, const cv::Mat& src, cv::Mat& dst)
+static bool warp(uint32_t camIndex, const cv::Mat& src, cv::Mat& dst, int interpolation)
 {
-    if(camIndex >= EXPECTED_CAMERA_COUNT) return false;
-
-    const WireCalibrationSlot& slot = f_slots[camIndex];
-    if(!slot.calibrated || slot.remapXY.empty() || src.empty())
+    if(camIndex >= EXPECTED_CAMERA_COUNT || src.empty()) return false;
+    cv::Mat map,frac;
     {
-        return false;
+        std::lock_guard lock(f_calibrationMutex);
+        if(f_models)
+        {
+            if(src.size()!=cv::Size(1280,720)) return false;
+            map=f_maps[camIndex];
+        }
+        else
+        {
+            const auto& slot=f_slots[camIndex];
+            if(!f_legacy || !slot.calibrated) return false;
+            map=slot.remapXY;
+            frac=slot.remapFrac;
+        }
     }
-
-    cv::remap(src, dst, slot.remapXY, slot.remapFrac,
-              cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
+    cv::remap(src,dst,map,frac,interpolation,cv::BORDER_CONSTANT);
     return true;
 }
 
+bool warpCameraFrame(uint32_t camIndex, const cv::Mat& src, cv::Mat& dst)
+{
+    return warp(camIndex,src,dst,cv::INTER_LINEAR);
+}
 
 bool warpCameraMask(uint32_t camIndex, const cv::Mat& src, cv::Mat& dst)
 {
-    if(camIndex >= EXPECTED_CAMERA_COUNT) return false;
-
-    const WireCalibrationSlot& slot = f_slots[camIndex];
-    if(!slot.calibrated || slot.remapXY.empty() || src.empty())
-    {
-        return false;
-    }
-
-    // INTER_NEAREST ignores the fractional table entirely, so the same baked
-    // maps serve both variants and nothing extra has to be computed.
-    cv::remap(src, dst, slot.remapXY, slot.remapFrac,
-              cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
-    return true;
+    return warp(camIndex,src,dst,cv::INTER_NEAREST);
 }
 
 
-bool getCameraHomography(uint32_t camIndex, double out[9])
+static bool copyHomography(uint32_t camIndex, double out[9])
 {
     if(camIndex >= EXPECTED_CAMERA_COUNT || out == nullptr) return false;
+    if(f_models)
+    {
+        const auto& m=(*f_models)[camIndex];
+        if(m.k!=0) return false;
+        auto H=board::scoring*m.A*board::normalize;
+        std::copy_n(H.val,9,out);
+        return true;
+    }
+    if(!f_legacy) return false;
 
     const WireCalibrationSlot& slot = f_slots[camIndex];
     if(!slot.calibrated || slot.homography.empty()) return false;
@@ -376,6 +418,12 @@ bool getCameraHomography(uint32_t camIndex, double out[9])
     return true;
 }
 
+bool getCameraHomography(uint32_t camIndex, double out[9])
+{
+    std::lock_guard lock(f_calibrationMutex);
+    return copyHomography(camIndex,out);
+}
+
 
 // ============================================================================
 // Save / Load
@@ -383,6 +431,7 @@ bool getCameraHomography(uint32_t camIndex, double out[9])
 
 Status saveWireCalibration(const std::string& path)
 {
+    std::lock_guard lock(f_calibrationMutex);
     std::error_code ec;
     std::filesystem::path p(path);
     if(p.has_parent_path())
@@ -478,6 +527,7 @@ Status loadWireCalibration(const std::string& path)
         }
     }
     commitBuffer();
+    ++f_generation;
 
     LOG_INFO(DETECT_LOG_ID, "Wire calibration loaded from {}", path);
     return STATUS_OK;
@@ -490,8 +540,9 @@ CameraTransforms captureCameraTransforms()
     CameraTransforms transforms;
     for(uint32_t i = 0; i < transforms.size(); ++i)
     {
-        transforms[i].calibrated = getCameraHomography(i, transforms[i].homography.data());
-        transforms[i].points = f_slots[i].points;
+        transforms[i].calibrated = copyHomography(i, transforms[i].homography.data());
+        if(f_models) transforms[i].automatic=(*f_models)[i];
+        else if(f_legacy) transforms[i].points = f_slots[i].points;
     }
     return transforms;
 }

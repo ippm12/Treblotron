@@ -774,6 +774,19 @@ void DartDetector::reset()
 }
 
 
+bool DartDetector::observePickup(const std::array<cv::Mat, EXPECTED_CAMERA_COUNT>& rawFrames)
+{
+    auto hand = m_impl->runPalmStage(rawFrames);
+    if(!hand)
+    {
+        m_impl->collection.interruptObservation();
+        return false;
+    }
+    return m_impl->collection.update(*hand, false, DartCollectionState::Clock::now(),
+        m_impl->handEnterMs.load(), m_impl->clearHoldMs.load(), m_impl->confirmFrames.load())
+        == DartCollectionState::Action::FinishedRemoving;
+}
+
 bool DartDetector::isBoardClear() const
 {
     return m_impl->collection.boardClear;
