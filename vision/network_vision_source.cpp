@@ -13,6 +13,7 @@
 
 #include "network_vision_source.hpp"
 #include "detect/wire_calibration.hpp"
+#include "detect/inference_capture.hpp"
 #include "net/dart_protocol.hpp"
 #include "net/net_socket.hpp"
 #include "vision/vision_link.hpp"
@@ -113,13 +114,6 @@ Status NetworkVisionSource::init()
 {
     // The cameras and the calibration are ours — only inference is remote.
     initializeCameraSystem();
-    initializeWireCalibration();
-    if(IS_STATUS_NOT_OK(loadWireCalibration()))
-    {
-        LOG_WARNING(VISION_LOG_ID,
-                    "NetworkVisionSource: no wire calibration loaded — run the "
-                    "calibration screen before the server will accept us");
-    }
 
     m_running.store(true, std::memory_order_release);
     m_thread = std::thread(&NetworkVisionSource::clientThreadMain, this);
@@ -199,27 +193,32 @@ bool NetworkVisionSource::runSession()
     setInitStatus("Connected — waiting for server models");
 
     // ---- Handshake -------------------------------------------------------
-    // Send the raw wire points rather than a homography: the server runs them
-    // through the same fit, so both ends warp identically by construction.
+    const auto revision=calibrationGeneration();
+    auto transforms=captureCameraTransforms();
     DartHello hello;
     hello.cameraCount  = getCameraCount();
     hello.nativeWidth  = 1280;
     hello.nativeHeight = 720;
     hello.wantHeatmap  = false;  // Debug requests a synchronized preview per frame set.
-    hello.wirePointsXY.resize(EXPECTED_CAMERA_COUNT);
-    for(uint32_t cam = 0; cam < EXPECTED_CAMERA_COUNT; cam++)
+    if(transforms[0].automatic)
     {
-        const uint32_t count = getWirePointCount(cam);
-        hello.wirePointsXY[cam].reserve(count * 2);
-        for(uint32_t i = 0; i < count; i++)
+        auto& models=hello.alignment.emplace();
+        for(unsigned i=0;i<3;++i)
         {
-            float x = 0.0f, y = 0.0f;
-            if(getWirePoint(cam, i, x, y))
-            {
-                hello.wirePointsXY[cam].push_back(x);
-                hello.wirePointsXY[cam].push_back(y);
-            }
+            const auto& model=*transforms[i].automatic;
+            std::copy_n(model.A.val,9,models[i].data());
+            models[i][9]=model.k;
         }
+    }
+    else
+    {
+        hello.wirePointsXY.resize(EXPECTED_CAMERA_COUNT);
+        for(unsigned i=0; i<transforms.size(); ++i)
+            for(auto p : transforms[i].points)
+            {
+                hello.wirePointsXY[i].push_back(p.x);
+                hello.wirePointsXY[i].push_back(p.y);
+            }
     }
 
     if(!dartSendHello(sock, hello)) return false;
@@ -319,6 +318,12 @@ bool NetworkVisionSource::runSession()
 
     while(m_running.load(std::memory_order_acquire))
     {
+        if(calibrationGeneration()!=revision)
+        {
+            m_detections.reset();
+            m_resetRequested.store(true);
+            return true; // reconnect with one coherent new Hello
+        }
         if(m_resetRequested.exchange(false, std::memory_order_acq_rel))
         {
             if(!dartSendSimple(sock, DartMsg::Reset)) return false;
@@ -504,7 +509,6 @@ void NetworkVisionSource::shutdown()
     m_running.store(false, std::memory_order_release);
     if(m_thread.joinable()) m_thread.join();
 
-    shutdownWireCalibration();
     shutdownCameraSystem();
     LOG_INFO(VISION_LOG_ID, "NetworkVisionSource shut down");
 }

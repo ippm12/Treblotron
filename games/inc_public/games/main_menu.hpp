@@ -87,13 +87,8 @@ class MainMenu : public Game
         bool        m_showSimWarning;
 
         /**
-         * First-run panel: shown once, over the menu, when this build detects
-         * darts but no camera has been calibrated yet.
-         *
-         * An overlay rather than jumping straight into calibration. Calibration
-         * is 120 clicks and needs three cameras already aimed at the board — if
-         * they are not plugged in yet, being dropped into it is a dead end with
-         * no explanation. This says what is missing, and offers to go there.
+         * Offer automatic or manual recovery when scoring is unavailable or
+         * the last alignment failed. Non-scoring menu options stay accessible.
          */
         bool m_showFirstRun;
 

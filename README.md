@@ -125,11 +125,11 @@ Clickable dartboard instead of cameras. Every game playable.
 </tr>
 </table>
 
-Whichever you pick, you have to calibrate once. That means clicking 40 wire
-intersections per camera so the software knows where the board is. The screen
-names each point and shows it on a diagram, so you are not guessing which
-corner it means. It takes a few minutes, and you only do it again if a camera
-moves.
+For live cameras, clear the board and open [Board Alignment](docs/SETUP.md#calibrating-the-board).
+On first use, click inside the dark single 20 on camera 0. Review the three
+aligned views and accept them together. Reopening alignment fits fresh images
+and remembers 20 when the setup still matches. Manual wire calibration is
+available from the same screen.
 
 For manual dataset collection, open **Training Capture** on a camera build.
 See [capture controls, evidence setup and validation](docs/training-capture.md).

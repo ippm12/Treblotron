@@ -50,10 +50,18 @@ std::string saveInferenceCapture(const CameraImages& frames, const CameraTransfo
             if(!cv::imwrite(created.back().string(),bgr))
                 throw std::runtime_error("could not write "+filename);
             const auto& c=transforms[i];
-            if(!c.calibrated) continue;
+            if(!c.calibrated && !c.automatic) continue;
             json << (first ? "\n" : ",\n"); first=false;
             json << "    \"" << i << "\": {\"image\": \"" << filename << "\", \"width\": "
-                 << frames[i].cols << ", \"height\": " << frames[i].rows << ", \"homography\": [";
+                 << frames[i].cols << ", \"height\": " << frames[i].rows;
+            if(c.automatic)
+            {
+                json << ", \"model\": \"raw_radial_v1\", \"k\": " << c.automatic->k << ", \"A\": [";
+                for(int j=0; j<9; ++j) json << (j?", ":"") << c.automatic->A.val[j];
+                json << "]";
+                if(!c.calibrated) { json << "}"; continue; }
+            }
+            json << ", \"homography\": [";
             for(size_t j=0;j<c.homography.size();++j) json << (j?", ":"") << c.homography[j];
             json << "], \"wire_points\": [";
             for(size_t j=0;j<c.points.size();++j) json << (j?", ":"") << "[" << c.points[j].x << ", " << c.points[j].y << "]";

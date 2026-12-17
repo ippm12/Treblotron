@@ -44,6 +44,7 @@
 #include "net/net_socket.hpp"
 
 #include <cstdint>
+#include <array>
 #include <optional>
 #include <string>
 #include <vector>
@@ -52,6 +53,7 @@
 /**
  * Bump on any incompatible change; HelloAck rejects a mismatch.
  *
+ * 6: Hello includes the optional raw radial model for all three cameras.
  * 5: Frames can select which camera appears in the debug preview.
  * 4: MarkMissed selects an original camera set by its displayed preview sequence.
  * 3: Frames can request a synchronized segmentation and heatmap preview.
@@ -59,7 +61,7 @@
  *    running on its own thresholds, so the client's settings screen would
  *    silently do nothing — worse than a refused connection that says why.
  */
-constexpr uint32_t DART_PROTOCOL_VERSION = 5;
+constexpr uint32_t DART_PROTOCOL_VERSION = 6;
 
 /** 'DLNS' — sanity check that we're framed correctly on the stream. */
 constexpr uint32_t DART_PROTOCOL_MAGIC = 0x534E4C44u;
@@ -135,6 +137,8 @@ struct DartHello
      * fit and the remap-table bake, so both ends warp identically.
      */
     std::vector<std::vector<float>> wirePointsXY;  // [cam][2*n], x,y interleaved
+    // Row major normalized A followed by k. Never approximate it with wires.
+    std::optional<std::array<std::array<double,10>,3>> alignment;
 };
 
 
@@ -218,6 +222,7 @@ bool dartRecvPayload(NetSocket& sock, const DartMsgHeader& header,
                      std::vector<uint8_t>& out);
 
 /** Every sender below frames the payload with a header in a single writeAll. */
+std::vector<uint8_t> dartHelloPayload(const DartHello& msg);
 bool dartSendHello       (NetSocket& sock, const DartHello& msg);
 bool dartSendHelloAck    (NetSocket& sock, const DartHelloAck& msg);
 bool dartSendInitProgress(NetSocket& sock, const DartInitProgress& msg);

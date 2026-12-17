@@ -158,6 +158,26 @@ namespace
     bool installCalibration(const DartHello& hello)
     {
         initializeWireCalibration();
+        if(hello.alignment)
+        {
+            if(hello.cameraCount!=3 || hello.nativeWidth!=1280 || hello.nativeHeight!=720 ||
+               !hello.wirePointsXY.empty()) return false;
+            board::Models models;
+            for(unsigned i=0; i<3; ++i)
+            {
+                const auto& values=(*hello.alignment)[i];
+                std::copy_n(values.data(),9,models[i].A.val);
+                models[i].k=values[9];
+            }
+            try { activateBoardAlignment(models,board::prepare(models)); }
+            catch(const std::exception& e)
+            {
+                LOG_WARNING(SERVER_LOG_ID,"Invalid board calibration: {}",e.what());
+                return false;
+            }
+            return true;
+        }
+        selectWireCalibration();
 
         uint32_t calibrated = 0;
         for(uint32_t cam = 0; cam < EXPECTED_CAMERA_COUNT; cam++)

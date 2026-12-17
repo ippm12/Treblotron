@@ -116,7 +116,7 @@ bool getNextWireTarget(uint32_t camIndex, WireTarget& out);
 
 /**
  * Warp a source camera frame into the canonical 720x720 dartboard view using
- * the camera's stored homography. Returns false if the camera is not yet
+ * the active radial or legacy map. Returns false if the camera is not yet
  * calibrated.
  */
 bool warpCameraFrame(uint32_t camIndex, const cv::Mat& src, cv::Mat& dst);
@@ -142,7 +142,8 @@ bool warpCameraMask(uint32_t camIndex, const cv::Mat& src, cv::Mat& dst);
  * as DartModelTraining's board_detections.json, so a value from here can be fed
  * straight to cv2.warpPerspective(img, H, (720, 720)) or merged into that file.
  *
- * Returns false when the camera is not calibrated.
+ * Returns false when uncalibrated or when the active mapping has nonzero
+ * radial correction. Use captureCameraTransforms() for the complete model.
  */
 bool getCameraHomography(uint32_t camIndex, double out[9]);
 

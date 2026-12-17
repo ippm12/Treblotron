@@ -155,7 +155,7 @@ bool dartRecvPayload(NetSocket& sock, const DartMsgHeader& header,
 // Senders
 // ============================================================================
 
-bool dartSendHello(NetSocket& sock, const DartHello& msg)
+std::vector<uint8_t> dartHelloPayload(const DartHello& msg)
 {
     Writer w;
     w.u32(msg.protocolVersion);
@@ -169,7 +169,15 @@ bool dartSendHello(NetSocket& sock, const DartHello& msg)
         w.u32(static_cast<uint32_t>(cam.size()));
         for(float v : cam) w.f32(v);
     }
-    return sendFramed(sock, DartMsg::Hello, w);
+    w.u8(msg.alignment ? 1 : 0);
+    if(msg.alignment)
+        for(const auto& camera : *msg.alignment) w.raw(camera.data(),10*sizeof(double));
+    return std::move(w.buf);
+}
+
+bool dartSendHello(NetSocket& sock, const DartHello& msg)
+{
+    return sendFramed(sock, DartMsg::Hello, Writer{dartHelloPayload(msg)});
 }
 
 
@@ -354,7 +362,13 @@ bool dartParseHello(const std::vector<uint8_t>& payload, DartHello& out)
         if(!r.ok) return false;
         out.wirePointsXY.push_back(std::move(pts));
     }
-    return r.ok;
+    out.alignment.reset();
+    if(out.protocolVersion!=DART_PROTOCOL_VERSION) return r.ok; // version rejection in HelloAck
+    const auto mode=r.u8();
+    if(mode>1) return false;
+    if(mode)
+        for(auto& camera : out.alignment.emplace()) r.take(camera.data(),10*sizeof(double));
+    return r.ok && r.pos==r.n;
 }
 
 

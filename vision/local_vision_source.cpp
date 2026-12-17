@@ -153,6 +153,7 @@ void LocalVisionSource::inferenceLoop()
     std::future<void> lastAutoSave;
     auto settings = getVisionSettings();
     bool trainingMode = false;
+    auto calibration = calibrationGeneration();
 
     const float* segPlanes[EXPECTED_CAMERA_COUNT] = {};
 
@@ -170,8 +171,11 @@ void LocalVisionSource::inferenceLoop()
         }
 
         const bool manual = training::active();
-        if(m_resetRequested.exchange(false, std::memory_order_acq_rel) || manual != trainingMode)
+        const auto revision = calibrationGeneration();
+        if(m_resetRequested.exchange(false, std::memory_order_acq_rel) || manual != trainingMode ||
+           revision != calibration)
         {
+            calibration = revision;
             trainingMode = manual;
             m_detector.reset();
             m_detections.reset();
@@ -228,7 +232,7 @@ void LocalVisionSource::inferenceLoop()
 
         const bool wantPreview = previewEnabled();
         const bool ran = m_detector.run(rawMats, segPlanes, result);
-        if(!ran) continue;
+        if(!ran || revision!=calibrationGeneration()) continue;
         ++sequence;
         const bool autoSave = settings.captureOnDetect && !result.newDarts.empty();
         std::shared_ptr<InferenceCapture> original;

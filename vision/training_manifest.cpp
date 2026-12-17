@@ -150,10 +150,22 @@ Setup::Setup(const std::filesystem::path& config, const CameraTransforms& transf
         }
         const auto& wire = transforms[i];
         cal["camera"] = id;
+        if(wire.automatic)
+        {
+            // Retain the actual setup separately. A supplied independent v1
+            // mapping can still be used with the native, uncorrected pixels.
+            auto& model=metadata["dartlens_alignment"][id];
+            model["model"]="raw_radial_v1";
+            model["k"]=wire.automatic->k;
+            for(int n=0; n<9; ++n) model["A"][n/3][n%3]=wire.automatic->A.val[n];
+            if(!cal.isMember("H720") && wire.automatic->k!=0 &&
+               missing.find("radial")==std::string::npos)
+                missing+="Nonzero radial fit needs separate v1 evidence. ";
+        }
         if(!cal.isMember("H720") && wire.calibrated &&
            (!cal.isMember("lens") || cal["lens"]=="none"))
         {
-            cal["method"] = "Treblotron wire calibration";
+            cal["method"] = wire.automatic ? "DartLens automatic k=0" : "Treblotron wire calibration";
             cal["lens"] = "none";
             cal["K"] = Value();
             cal["D"] = Value(Json::arrayValue);

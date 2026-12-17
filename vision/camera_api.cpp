@@ -8,6 +8,7 @@
 
 #include "vision/vision.hpp"
 #include "vision/training_capture.hpp"
+#include "vision/board_alignment.hpp"
 #include "detect/wire_calibration.hpp"
 #include "debug/scoped_timer.hpp"
 
@@ -105,6 +106,7 @@ struct CameraSlot
      * the cameras produce, so without this it would forward duplicates.
      */
     std::atomic<uint64_t> frameSeq{0};
+    std::atomic<training::Time> receivedNs{0};
     std::atomic<uint64_t> warpedSeq{0};
 
     std::mutex       frameMutex;
@@ -112,6 +114,7 @@ struct CameraSlot
     std::thread      captureThread;
     std::atomic<bool> running{false};
     std::string      name;
+    std::string      binding;
 
     // Per-thread profiling so we can see where capture time is going independently
     // on each core. Logged every ~2s from the capture thread itself.
@@ -122,6 +125,15 @@ struct CameraSlot
 // Module state — fixed-size array so the init thread can safely add cameras
 // while the render thread reads existing ones (atomic count provides synchronization)
 static std::unique_ptr<CameraSlot> f_cameras[EXPECTED_CAMERA_COUNT];
+static std::mutex f_slotOrder;
+
+// Slots live until the last camera user stops. Only the logical ordering
+// changes during a manual swap, so readers just need a safe pointer copy.
+static CameraSlot& cameraAt(uint32_t index)
+{
+    std::lock_guard lock(f_slotOrder);
+    return *f_cameras[index];
+}
 static std::atomic<uint32_t>       f_cameraCount{0};
 
 // Background init thread
@@ -354,11 +366,13 @@ static void captureLoop(CameraSlot* slot)
             }
             if(!ok) continue;
 
+            const auto received=training::nowNs();
+            slot->receivedNs.store(received,std::memory_order_relaxed);
             auto trainingBuffer = f_training.load();
             training::Frame sample;
             if(trainingBuffer)
             {
-                sample.received = training::nowNs();
+                sample.received = received;
                 sample.sequence = slot->frameSeq.load() + 1;
                 sample.backend = backend;
                 sample.device = slot->deviceIndex;
@@ -550,6 +564,44 @@ static void logOpenCVSimdStatus()
 // Public API
 // ============================================================================
 
+std::filesystem::path alignment::configPath()
+{
+    return appDataPath("config/board_alignment.json");
+}
+
+bool alignment::cameraSetupPending() { return f_initRunning.load(); }
+
+static std::atomic<bool> f_setupFailed{false};
+bool alignment::setupFailed() { return f_setupFailed.load(); }
+void alignment::setSetupFailed(bool failed) { f_setupFailed.store(failed); }
+
+bool alignment::scoringReady()
+{
+    if(cameraSetupPending()) return false;
+    // Legacy rigs can intentionally use fewer than three calibrated cameras.
+    const auto transforms=captureCameraTransforms();
+    unsigned live=0;
+    const auto now=training::nowNs();
+    for(unsigned i=0; i<getCameraCount(); ++i)
+        if((transforms[i].automatic || transforms[i].calibrated) &&
+           getCameraFrameSequence(i)>0 && now-cameraAt(i).receivedNs.load()<1'500'000'000)
+            ++live;
+    return transforms[0].automatic ? live==3 : live>0;
+}
+
+bool alignment::snapshot(Images& raw, Ids& ids)
+{
+    for(unsigned i=0;i<3;++i)
+    {
+        CameraFrame frame;
+        if(!getCameraFrame(i,frame)) return false;
+        ids[i]=cameraAt(i).binding;
+        cv::Mat view(frame.height,frame.width,CV_8UC3,frame.pixels.data(),frame.stride);
+        cv::cvtColor(view,raw[i],cv::COLOR_RGB2BGR);
+    }
+    return true;
+}
+
 Status initializeCameraSystem()
 {
     if(f_refCount++ > 0)
@@ -558,11 +610,15 @@ Status initializeCameraSystem()
     }
 
     logOpenCVSimdStatus();
+    alignment::setSetupFailed(false);
 
     initializeWireCalibration();
     // Load any saved wire calibration synchronously before the user can interact
     // with the calibration screen, so there's no race with the init thread.
     loadWireCalibration();
+    std::error_code ec;
+    if(std::filesystem::exists(alignment::configPath(),ec))
+        selectWireCalibration(false); // no silent legacy fallback on invalid automatic setup
 
     f_initRunning.store(true, std::memory_order_relaxed);
 
@@ -607,6 +663,12 @@ Status initializeCameraSystem()
             auto slot = std::make_unique<CameraSlot>();
             slot->capture = std::move(cap);
             slot->deviceIndex = idx;
+            slot->binding = slot->capture.getBackendName()+"-"+std::to_string(idx);
+#ifdef __linux__
+            std::error_code error;
+            auto port=std::filesystem::canonical("/sys/class/video4linux/video"+std::to_string(idx)+"/device",error);
+            if(!error) slot->binding += ":"+port.string();
+#endif
             slot->logicalIndex.store(count, std::memory_order_relaxed);
             slot->name = "Camera " + std::to_string(cameraNum);
 
@@ -658,10 +720,41 @@ Status initializeCameraSystem()
         LOG_INFO(VISION_LOG_ID, "Camera system initialized: {} camera(s) detected",
                  f_cameraCount.load(std::memory_order_relaxed));
 
-        // Auto-load saved wire calibration if present
-        loadWireCalibration();
+        try
+        {
+            auto state=alignment::read(alignment::configPath());
+            if(!state.automatic) selectWireCalibration();
+            else if(getCameraCount()==3)
+            {
+                // Verify this is still the same rig before enabling scoring.
+                // Entering Alignment always performs a new solve regardless.
+                for(int n=0;n<30 && f_initRunning.load();++n)
+                {
+                    if(getCameraFrameSequence(0)>=5 && getCameraFrameSequence(1)>=5 &&
+                       getCameraFrameSequence(2)>=5) break;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                }
+                alignment::Images raw;
+                alignment::Ids ids;
+                if(alignment::snapshot(raw,ids) && alignment::consistent(*state.rig,raw,ids))
+                {
+                    auto models=alignment::models(*state.rig);
+                    activateBoardAlignment(models,board::prepare(models));
+                }
+                else
+                {
+                    alignment::setSetupFailed(true);
+                    LOG_WARNING(VISION_LOG_ID,"Board setup changed or obscured. Run alignment");
+                }
+            }
+        }
+        catch(const std::exception& e)
+        {
+            alignment::setSetupFailed(true);
+            LOG_WARNING(VISION_LOG_ID,"Cannot restore board alignment: {}",e.what());
+        }
 
-        f_initRunning.store(false, std::memory_order_relaxed);
+        f_initRunning.store(false);
     });
 
     return STATUS_OK;
@@ -732,6 +825,7 @@ bool swapCameraSlots(uint32_t a, uint32_t b)
     // logical slot index and stays put, so the camera now sitting at slot `a`
     // picks up slot `a`'s calibration. logicalIndex is what the capture thread
     // reads to decide which calibration to apply, so update both atomically.
+    std::lock_guard lock(f_slotOrder);
     std::swap(f_cameras[a], f_cameras[b]);
     f_cameras[a]->logicalIndex.store(a, std::memory_order_release);
     f_cameras[b]->logicalIndex.store(b, std::memory_order_release);
@@ -740,6 +834,7 @@ bool swapCameraSlots(uint32_t a, uint32_t b)
     // always means the slot using calibration N.
     f_cameras[a]->name = "Camera " + std::to_string(a + 1);
     f_cameras[b]->name = "Camera " + std::to_string(b + 1);
+    selectWireCalibration();
 
     LOG_INFO(VISION_LOG_ID, "Swapped camera slots {} and {}", a, b);
     return true;
@@ -801,7 +896,7 @@ bool getCameraCompressedFrame(uint32_t index, std::vector<uint8_t>& out, uint64_
 {
     if(index >= f_cameraCount.load(std::memory_order_acquire)) return false;
 
-    CameraSlot& slot = *f_cameras[index];
+    CameraSlot& slot = cameraAt(index);
 
     cv::Mat rgb;
     {
@@ -828,14 +923,14 @@ bool getCameraCompressedFrame(uint32_t index, std::vector<uint8_t>& out, uint64_
 uint64_t getCameraFrameSequence(uint32_t index)
 {
     if(index >= f_cameraCount.load(std::memory_order_acquire)) return 0;
-    return f_cameras[index]->frameSeq.load(std::memory_order_acquire);
+    return cameraAt(index).frameSeq.load(std::memory_order_acquire);
 }
 
 
 uint64_t getCameraWarpedSequence(uint32_t index)
 {
     if(index >= f_cameraCount.load(std::memory_order_acquire)) return 0;
-    const CameraSlot& slot = *f_cameras[index];
+    const CameraSlot& slot = cameraAt(index);
 #ifdef TREBLOTRON_PASSTHROUGH_CAPTURE
     if(slot.passthroughActive.load(std::memory_order_acquire))
         return slot.frameSeq.load(std::memory_order_acquire);
@@ -850,7 +945,7 @@ bool getCameraFrame(uint32_t index, CameraFrame& outFrame)
         return false;
     }
 
-    CameraSlot& slot = *f_cameras[index];
+    CameraSlot& slot = cameraAt(index);
 
     cv::Mat snapshot;
 #ifdef TREBLOTRON_PASSTHROUGH_CAPTURE
@@ -872,7 +967,7 @@ bool getCameraWarpedFrame(uint32_t index, CameraFrame& outFrame)
         return false;
     }
 
-    CameraSlot& slot = *f_cameras[index];
+    CameraSlot& slot = cameraAt(index);
 
     cv::Mat snapshot;
 #ifdef TREBLOTRON_PASSTHROUGH_CAPTURE
@@ -904,7 +999,7 @@ bool getCameraWarpedFrame(uint32_t index, CameraFrame& outFrame)
 bool getInferenceCameraFrame(uint32_t index, cv::Mat& rgb, cv::Mat& segPlane, uint64_t& sequence)
 {
     if(index >= f_cameraCount.load(std::memory_order_acquire)) return false;
-    CameraSlot& slot = *f_cameras[index];
+    CameraSlot& slot = cameraAt(index);
     std::lock_guard<std::mutex> lock(slot.frameMutex);
     // Both buffers are immutable, reference-counted snapshots of one exposure.
     rgb = slot.latestRaw;
@@ -920,7 +1015,7 @@ void publishCameraWarpedFrame(uint32_t index,
     if(!pixels || width <= 0 || height <= 0 || stride <= 0) return;
     if(index >= f_cameraCount.load(std::memory_order_acquire)) return;
 
-    CameraSlot& slot = *f_cameras[index];
+    CameraSlot& slot = cameraAt(index);
 
     // Build a Mat that owns its pixel buffer (clone of an external view) so
     // readers don't race a caller that reuses its source memory next frame.

@@ -82,7 +82,15 @@ the outer edge of double at the centerlines of 20, 6, 3 and 11. The origin is
 the top left pixel center. The app snapshots the current wire H720 and points
 and uses lens `none`. It never infers landmarks from the transform.
 
-Alternatively supply one complete capture v1 calibration object per camera
+**Automatic Board Alignment** stores the actual normalized A and k under
+`dartlens_alignment` in each visit, alongside the original native images.
+Only an exact zero k can supply H720 directly. A nonzero k acts on raw pixels
+before the projective mapping. It cannot be represented by a homography alone
+or substituted for OpenCV k1. For a nonzero fit, the visit stays in pending
+unless a separate, valid v1 calibration for those native views is supplied.
+Independent landmarks are always required. See [geometry](board-alignment.md).
+
+You can supply one complete capture v1 calibration object per camera
 in that map. Include camera, method, landmarks, H720, lens, K and D. Use a
 3 × 3 row-major H720 mapping to bull (360,360) and double radius 290. For
 lens `none`, use null K and empty D. For `opencv`, supply the corresponding
