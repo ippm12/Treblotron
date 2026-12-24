@@ -9,7 +9,7 @@ import numpy as np
 ROOT=Path(__file__).resolve().parent
 PLANS=ROOT/'engines'
 NAMES=('encoder','decoder','locator')
-spec=importlib.util.spec_from_file_location('trt_helpers',ROOT.parent/'regnetx_fast'/'engines.py')
+spec=importlib.util.spec_from_file_location('trt_helpers',ROOT.parent/'trt_helpers.py')
 helpers=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helpers)
 
@@ -100,21 +100,38 @@ def warp(array,grid):
     import cv2
     return np.stack([cv2.remap(plane,grid,None,cv2.INTER_LINEAR) for plane in array])
 
-def verify(models):
+def region(point):
+    """Match DartBoardGeometry::Template and the trainer's blade boundaries."""
+    x,y=np.asarray(point)-360.
+    radius=np.hypot(x,y)/290.
+    half=5./170.
+    rings=(.037,.094,.6055-half,.6055+half,.9765-half,.9765+half)
+    order=(20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5)
+    wedge=order[int(((np.degrees(np.arctan2(x,-y))+9)%360)//18)%20]
+    return ('inner bull','outer bull',f'inner single {wedge}',f'treble {wedge}',
+            f'outer single {wedge}',f'double {wedge}','outside double')[np.searchsorted(rings,radius)]
+
+
+def replay(models,rgb_visits,matrices,radial):
+    """Only camera data and model outputs can influence the next prediction."""
     enc,dec,loc=models
-    data=np.load(ROOT/'reference.npz')
     y,x=np.mgrid[:360,:360]
     board=((np.stack((x,y),axis=-1)+.5)*(896/360)-88.5).astype('f')
-    checks=[]
-    for v in range(len(data['rgb'])):
-        maps=[grids(A,k) for A,k in zip(data['A'][v],data['k'][v])]
+    shape=rgb_visits.shape[:2]
+    decisions=np.zeros((shape[0],shape[1]-1),bool)
+    points=np.zeros((*decisions.shape,2))
+    masks=np.zeros((*decisions.shape,3,90,160),bool)
+    for v,images in enumerate(rgb_visits):
+        maps=[grids(A,k) for A,k in zip(matrices[v],radial[v])]
         prior=np.zeros((3,3,90,160),np.float32)
         tips=np.zeros((1,3,360,360),np.float32)
         slot=0
         anchor=None
-        for i,image in enumerate(data['rgb'][v]):
+        for i,image in enumerate(images):
             rgb=image.astype('f')/255
             live=enc({'rgb':rgb})
+            if any(not np.isfinite(a).all() for a in live.values()):
+                raise RuntimeError(f'Non-finite encoder output at visit {v}, frame {i}')
             if anchor is None:
                 anchor=live
                 continue
@@ -124,38 +141,122 @@ def verify(models):
             ctx=np.stack([warp(m,g[1]) for m,g in zip(np.concatenate((prob,prior),1),maps)])
             masked=np.stack([warp(a,g[0]) for a,g in zip(rgb,maps)])*ctx[:,:1]
             result=loc({'rgb':masked[None],'context':ctx[None],'tips':tips})
-            if any(not np.isfinite(a).all() for a in [*live.values(),logits,*result.values()]):
-                raise RuntimeError('Non-finite output')
-            accepted=bool(result['event'].item()>=0)
-            if accepted!=data['decisions'][v,i-1]:
-                raise RuntimeError(f'Event mismatch at visit {v}, frame {i}')
-            if not accepted:
+            if any(not np.isfinite(a).all() for a in [logits,*result.values()]):
+                raise RuntimeError(f'Non-finite output at visit {v}, frame {i}')
+            masks[v,i-1]=prob[:,0]>=.5
+            if result['event'].item()<0:
                 continue
-            m=prob[:,0]>=.5
-            expected=data['masks'][v,i-1]
-            iou=float((m&expected).sum()/max(1,(m|expected).sum()))
+            decisions[v,i-1]=True
             heat=result['heat'][0]
             r,c=np.unravel_index(heat.argmax(),heat.shape)
             sl=np.s_[max(0,r-2):r+3,max(0,c-2):c+3]
             w=np.exp(heat[sl]-heat[r,c])
             point=(board[sl]*w[:,:,None]).sum(axis=(0,1))/w.sum()
-            drift=float(np.linalg.norm(data['points'][v,i-1]-point))
-            fp=float(np.linalg.norm(data['fp_points'][v,i-1]-point))
-            if iou<.9 or drift>3 or fp>6:
-                raise RuntimeError(f'Visit {v}, frame {i}: IoU {iou}, INT8 drift {drift}, FP32 drift {fp}')
-            checks.append((iou,drift,fp))
+            points[v,i-1]=point
             prior[:,slot]=prob[:,0]
             tips[0,slot]=np.exp(-np.square(board-point).sum(axis=-1)/50)
             anchor=live
-            slot+=1
-    print(f"{data['decisions'].size} decisions passed, {len(checks)} positive. "
-          f"Min mask IoU {min(c[0] for c in checks):.4f}, max tip drift "
-          f"{max(c[1] for c in checks):.3f} px vs INT8, {max(c[2] for c in checks):.3f} px vs FP32.")
+            slot=(slot+1)%len(tips[0])
+        if len(rgb_visits)>4:
+            print(f'Replayed {v+1}/{len(rgb_visits)} visits',flush=True)
+    return decisions,points,masks
+
+
+def assess(data,predictions,smoke):
+    """Measure both pipelines against the same annotations, including pending drafts."""
+    decisions,points,masks=predictions
+    truth=data['decisions']
+    hit=truth & decisions
+    fp=data['fp_points']
+    targets=data['targets']
+    expected=data['target_masks']
+    fp_masks=data['fp_masks']
+    if (truth.shape!=decisions.shape or truth.shape[1]!=7 or not len(truth)
+            or not np.all(truth.sum(axis=1)==3) or targets.shape!=points.shape
+            or fp.shape!=points.shape or expected.shape!=masks.shape or fp_masks.shape!=masks.shape
+            or not all(np.isfinite(a).all() for a in (targets,fp,points))):
+        raise ValueError('Incomplete or invalid labeled reference')
+    failures=[]
+    def check(condition,message):
+        if not condition:
+            failures.append(message)
+
+    def iou(pred):
+        axes=(2,3,4)
+        return (pred&expected).sum(axis=axes)/np.maximum(1,(pred|expected).sum(axis=axes))
+
+    def distance(a,b):
+        return np.linalg.norm(a-b,axis=-1)
+
+    def frame(v,j):
+        return f'Visit {v}, frame {j+1} ({data["visit_id"][v]})'
+
+    overlaps,base=iou(masks),iou(fp_masks)
+    error,baseline=distance(points,targets),distance(fp,targets)
+    drift=distance(points,data['points'])
+    fp_drift=distance(points,fp)
+    n=int(truth.sum())
+    print(f'{len(truth)} visits, {n} throws ({data["reviewed"][truth].sum()} reviewed), '
+          f'{(~truth).sum()} repeats. Missed {np.sum(truth & ~decisions)}, '
+          f'false positives {np.sum(~truth & decisions)}.')
+    for v,j in np.argwhere(decisions!=truth):
+        failures.append(frame(v,j)+(' missed dart' if truth[v,j] else ' false positive'))
+    check(np.array_equal(data['fp_decisions'],truth),'FP32 reference has event errors')
+    correct=fp_correct=0
+    for v,j in np.argwhere(truth):
+        label=region(targets[v,j])
+        ref=region(fp[v,j])
+        actual=region(points[v,j]) if decisions[v,j] else 'missed'
+        correct+=int(actual==label)
+        fp_correct+=int(ref==label)
+        key=frame(v,j)
+        if actual!=label and decisions[v,j]:
+            msg=f'{key} predicted {actual}, label {label}, FP32 {ref}'
+            if smoke or ref==label:
+                failures.append(msg)
+            else:
+                print('Existing FP32 region error:',msg)
+        check(overlaps[v,j]>=base[v,j]-.10,
+              f'{key} mask IoU {overlaps[v,j]:.3f} vs FP32 {base[v,j]:.3f}')
+        if not decisions[v,j]:
+            continue
+        check(error[v,j]<=min(10.,baseline[v,j]+5.),
+              f'{key} tip error {error[v,j]:.3f} px vs FP32 error {baseline[v,j]:.3f} px')
+        if drift[v,j]>3 or fp_drift[v,j]>6:
+            print(f'Diagnostic: {key} {actual}, label {label}, error {error[v,j]:.3f} px, '
+                  f'FP32 error {baseline[v,j]:.3f} px, drift vs INT8 {drift[v,j]:.3f} px, '
+                  f'vs FP32 {fp_drift[v,j]:.3f} px')
+    print(f'Correct regions {correct}/{n} (FP32 {fp_correct}/{n}).')
+    check(correct>=.95*n,'Region accuracy below 95%')
+    mean,fp_mean=overlaps[truth].mean(),base[truth].mean()
+    print(f'Mean mask IoU against labels {mean:.4f} (FP32 {fp_mean:.4f}).')
+    check(mean>=max(.80,fp_mean-.02),'Mean mask IoU below 80% or down over 2 percentage points')
+    if hit.any():
+        for name,stat,limit in [('mean',np.mean,.5),('p95',lambda x: np.percentile(x,95),1.25)]:
+            actual,ref=stat(error[hit]),stat(baseline[hit])
+            print(f'Tip error {name} {actual:.3f} px (FP32 {ref:.3f} px).')
+            check(actual<=ref+limit,f'{name} tip error increased by more than {limit} px')
+        print(f'Max tip error {error[hit].max():.3f} px. Diagnostic max drift vs '
+              f'INT8 {drift[hit].max():.3f} px, vs FP32 {fp_drift[hit].max():.3f} px.')
+    for reason in failures:
+        print('FAIL:',reason)
+    return failures
+
+
+def verify(models,path,smoke):
+    print('Checking',path.name,flush=True)
+    with np.load(path,allow_pickle=False) as archive:
+        # Load each compressed array only once, even for large validation runs.
+        predictions=replay(models,archive['rgb'],archive['A'],archive['k'])
+        data={k:archive[k] for k in archive.files if k not in ('rgb','A','k')}
+    return assess(data,predictions,smoke)
+
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('action',choices=['build','verify','check-onnx'])
     p.add_argument('--workspace-mb',type=int,default=2048)
+    p.add_argument('--validation',type=Path,help='Also check the sealed validation replay')
     args=p.parse_args()
     native=args.action!='check-onnx'
     if native:
@@ -164,6 +265,8 @@ def main():
             helpers.receipt_path(plan(n)).unlink(missing_ok=True)
     meta=json.loads((ROOT/'export.json').read_bytes())
     check_files(meta)
+    if args.validation and hashlib.sha256(args.validation.read_bytes()).hexdigest()!=meta.get('validation_sha256'):
+        raise ValueError('Validation set does not match this bundle')
     if args.action=='build':
         import tensorrt as trt
         for n in NAMES:
@@ -173,13 +276,18 @@ def main():
     try:
         for n in NAMES:
             models.append((Native if native else Cpu)(n,meta[n]['inputs']))
-        verify(models)
+        failures=verify(models,ROOT/'reference.npz',smoke=True)
+        if args.validation:
+            failures+=verify(models,args.validation,smoke=False)
+        if failures:
+            raise RuntimeError(f'Accuracy verification failed ({len(failures)} checks). See FAIL lines above.')
+        print('All requested accuracy checks passed.')
     finally:
         for model in models:
             model.close()
     if native:
         for n in NAMES:
-            helpers.write_receipt(plan(n),graph(n))
+            helpers.write_receipt(plan(n),graph(n),version=2)
         print('All three INT8 plans verified.')
 
 if __name__=='__main__':

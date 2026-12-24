@@ -51,7 +51,7 @@ def main():
                     paths.append(json.dumps(path.as_posix(),ensure_ascii=False))
                 for j in range(copies):
                     print(v.identity(i)+'#'+str(j),*paths,file=f)
-    env=dict(os.environ,TREBLOTRON_DETECTOR='int8' if args.int8 else 'temporal')
+    env=dict(os.environ,TREBLOTRON_PRECISION='int8' if args.int8 else 'fp32')
     log=out/(name+'.log')
     with log.open('wb') as handle:
         subprocess.run([args.server,'--confirm','3' if args.hold else '1','--replay-visits',manifest],

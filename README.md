@@ -347,8 +347,7 @@ Honest list for a first release:
 - **One board per server.** The detector holds one stateful pipeline, so a
   second client is told the server is busy and retries. Fine for a single
   setup; not a shortcut you can work around.
-- **Jetson camera/UI deployment remains experimental.** The legacy models
-  passed native TensorRT 11 checks. The new temporal plans need on-device
+- **Jetson camera/UI deployment remains experimental.** The temporal plans need on-device
   verification, including the 50 ms loop target and free-running accuracy.
   See the [Jetson trial guide](docs/temporal-detector.md).
 - **MJPEG pass-through is unverified on real V4L2 hardware.** If a driver
@@ -389,7 +388,7 @@ locally, and the headless server detecting on behalf of a remote client.
 | backend | runs on | notes |
 |---|---|---|
 | `directml` | any DirectX 12 GPU, Windows | AMD, Intel and NVIDIA alike. Fetches ONNX Runtime at configure time. |
-| `cpu` | OpenCV DNN | Uses the [legacy models](detect/models/regnetx_fast/README.md). |
+| `cpu` | OpenCV DNN | Runs the temporal FP32 graphs. |
 | `tensorrt` | NVIDIA Jetson | Experimental. [Build and verify the INT8 engines](docs/temporal-detector.md#build-on-the-target-jetson) before compiling. |
 | `none` | — | No models compiled in (sim and Pi-client builds). |
 

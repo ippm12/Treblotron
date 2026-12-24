@@ -69,9 +69,6 @@ namespace
             "Offline:\n"
             "  --selftest            Load the models, run one pass, and exit\n"
             "  --replay-visits <file>  Replay chronological three-camera sequences\n"
-            "  --replay <dir>        Score saved {uuid}_camN.png triples and exit\n"
-            "  --calibration <path>  Calibration for --replay (default:\n"
-            "                        config/wire_calibration.txt under user data)\n"
             "  -h, --help            Show this message\n"
             "  --version             Print the version and exit\n",
             argv0);
@@ -97,8 +94,7 @@ int main(int argc, char** argv)
     if(runCrashDumpHelper(argc,argv,helperExit)) return helperExit;
     const bool crashCapture=initializeCrashReporting();
     DartServerConfig config;
-    std::string replayDir, visits;
-    std::string calibrationPath = appDataPath("config/wire_calibration.txt");
+    std::string visits;
     bool selfTest = false;
 
     for(int i = 1; i < argc; i++)
@@ -179,13 +175,11 @@ int main(int argc, char** argv)
         {
             if(!nextArg(argc, argv, i, a, visits)) return -1;
         }
-        else if(std::strcmp(a, "--replay") == 0)
+        else if(std::strcmp(a, "--replay") == 0 || std::strcmp(a, "--calibration") == 0)
         {
-            if(!nextArg(argc, argv, i, a, replayDir)) return -1;
-        }
-        else if(std::strcmp(a, "--calibration") == 0)
-        {
-            if(!nextArg(argc, argv, i, a, calibrationPath)) return -1;
+            std::fprintf(stderr, "Use --replay-visits with an empty board followed by throws. "
+                                 "A single photo has no reference frame.\n");
+            return -1;
         }
         else
         {
@@ -225,10 +219,6 @@ int main(int argc, char** argv)
     else if(!visits.empty())
     {
         exitCode = IS_STATUS_OK(runVisitReplay(config, visits)) ? 0 : -1;
-    }
-    else if(!replayDir.empty())
-    {
-        exitCode = IS_STATUS_OK(runServerReplay(config, replayDir, calibrationPath)) ? 0 : -1;
     }
     else
     {

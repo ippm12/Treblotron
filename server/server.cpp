@@ -78,18 +78,6 @@ namespace
      */
     constexpr int SOCKET_BUFFER_BYTES = 4 * 1024 * 1024;
 
-    /**
-     * How many times --replay feeds one still capture through the detector.
-     *
-     * A board holds at most three darts and each needs a few identical passes
-     * to clear the confirm streak, so this is that budget plus room for the
-     * passes that find nothing. It is a ceiling, not a target — the loop stops
-     * as soon as three darts are found.
-     */
-    constexpr uint32_t REPLAY_MAX_PASSES  = 24;
-    constexpr uint32_t MAX_REPLAY_DARTS   = 3;
-
-
     void setBuildStatus(const std::string& s)
     {
         std::lock_guard<std::mutex> lock(f_buildStatusMutex);
@@ -203,7 +191,7 @@ namespace
 
         LOG_INFO(SERVER_LOG_ID, "installed client calibration: {}/{} cameras calibrated",
                  calibrated, EXPECTED_CAMERA_COUNT);
-        return calibrated > 0;
+        return calibrated == EXPECTED_CAMERA_COUNT;
     }
 
 
@@ -611,8 +599,7 @@ namespace
         if(!installCalibration(hello))
         {
             ack.status = DartHandshake::Rejected;
-            ack.message  = "no camera was fully calibrated — run the calibration screen "
-                           "on the client first";
+            ack.message  = "Align all three cameras on the client before starting detection.";
             LOG_ERROR(SERVER_LOG_ID, "{}", ack.message);
             dartSendHelloAck(sock, ack);
             return;
@@ -731,7 +718,7 @@ namespace
             decodeFrames(msg, frames);
             const auto tDecoded   = std::chrono::steady_clock::now();
 
-            const bool detected = f_detector.run(frames, nullptr, result);
+            const bool detected = f_detector.run(frames, result);
             if(detected)
             {
                 reply.status     = result.status;
@@ -938,8 +925,8 @@ Status runServerSelfTest(const DartServerConfig& config)
 
     // Run the whole pipeline, not just the loads. A synthetic calibration is
     // enough: the frames are noise, so the geometry is meaningless, but every
-    // stage still executes — seg forward, mask, warp, 21-channel pack, AR
-    // forward, decode, state machine. That is what actually catches a changed
+    // stage still executes, including caching, mask projection and localization.
+    // Exercising the entire pipeline catches a changed
     // model contract, which loading alone would not.
     LOG_INFO(SERVER_LOG_ID, "selftest: running on {}", f_detector.backendName());
     LOG_INFO(SERVER_LOG_ID, "selftest: models loaded, exercising the full pipeline");
@@ -963,7 +950,7 @@ Status runServerSelfTest(const DartServerConfig& config)
     for(int i = 0; i < SELFTEST_CYCLES; i++)
     {
         const auto t0 = std::chrono::steady_clock::now();
-        ran = f_detector.run(frames, nullptr, result);
+        ran = f_detector.run(frames, result);
         lastMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - t0).count();
         if(!ran) break;
@@ -1031,7 +1018,7 @@ Status runVisitReplay(const DartServerConfig& config, const std::string& input)
                 }
                 DartDetectorResult result;
                 const auto start=std::chrono::steady_clock::now();
-                if(!f_detector.run(images,nullptr,result)) throw std::runtime_error("Inference failed at "+id);
+                if(!f_detector.run(images,result)) throw std::runtime_error("Inference failed at "+id);
                 const auto ms=std::chrono::duration<double,std::milli>(
                     std::chrono::steady_clock::now()-start).count();
                 if(i==0 && result.status!="Empty reference saved")
@@ -1064,164 +1051,4 @@ Status runVisitReplay(const DartServerConfig& config, const std::string& input)
     f_detector.shutdown();
     shutdownWireCalibration();
     return ok ? STATUS_OK : STATUS_ERROR_GENERIC;
-}
-
-Status runServerReplay(const DartServerConfig& config,
-                       const std::string& captureDir,
-                       const std::string& calibrationPath)
-{
-    namespace fs = std::filesystem;
-    f_config = config;
-
-    initializeWireCalibration();
-    if(IS_STATUS_NOT_OK(loadWireCalibration(calibrationPath)))
-    {
-        LOG_CRITICAL(SERVER_LOG_ID, "replay: could not load calibration from {}",
-                     calibrationPath);
-        return STATUS_ERROR_GENERIC;
-    }
-
-    uint32_t calibrated = 0;
-    for(uint32_t cam = 0; cam < EXPECTED_CAMERA_COUNT; cam++)
-    {
-        if(isCameraCalibrated(cam)) calibrated++;
-    }
-    if(calibrated == 0)
-    {
-        LOG_CRITICAL(SERVER_LOG_ID, "replay: {} has no fully-calibrated camera",
-                     calibrationPath);
-        return STATUS_ERROR_GENERIC;
-    }
-
-    // Group the capture directory into {uuid} -> per-camera paths. The layout
-    // is what saveAllCameraFrames() writes: {uuid}_cam0.png, _cam1, _cam2.
-    std::map<std::string, std::array<std::string, EXPECTED_CAMERA_COUNT>> sets;
-    std::error_code ec;
-    for(const auto& entry : fs::directory_iterator(captureDir, ec))
-    {
-        if(ec) break;
-        if(!entry.is_regular_file()) continue;
-
-        const std::string stem = entry.path().stem().string();
-        const size_t marker = stem.rfind("_cam");
-        if(marker == std::string::npos || marker + 4 >= stem.size()) continue;
-
-        const char camChar = stem[marker + 4];
-        if(camChar < '0' || camChar >= static_cast<char>('0' + EXPECTED_CAMERA_COUNT)) continue;
-
-        sets[stem.substr(0, marker)][static_cast<size_t>(camChar - '0')] =
-            entry.path().string();
-    }
-
-    if(sets.empty())
-    {
-        LOG_CRITICAL(SERVER_LOG_ID, "replay: no {{uuid}}_camN.* files found in {}", captureDir);
-        return STATUS_ERROR_GENERIC;
-    }
-    LOG_INFO(SERVER_LOG_ID, "replay: {} capture sets in {}", sets.size(), captureDir);
-
-    std::atomic<bool> noAbort{false};
-    auto onProgress = [](float pct, uint64_t, const std::string& phase)
-    {
-        LOG_INFO(SERVER_LOG_ID, "  [{:3.0f}%] {}", pct * 100.0f, phase);
-    };
-
-    // The hold gate rejects a dart that is still in flight, which a still image
-    // cannot contain. Left at its live value it would just make every replay
-    // wait 300 ms of wall clock per dart for no information.
-    DartDetectorConfig replayConfig = detectorConfig();
-    replayConfig.tuning.confirmHoldMs = 0;
-
-    // A capture is one frozen instant, so there is no "what changed since the
-    // last dart" for the conditioning to be built from. See the field's comment
-    // — without this a three-dart capture replays as one dart.
-    replayConfig.stillFrameConditioning = true;
-
-    if(IS_STATUS_NOT_OK(f_detector.build(replayConfig, onProgress, noAbort)))
-    {
-        LOG_CRITICAL(SERVER_LOG_ID, "replay: models did not load");
-        return STATUS_ERROR_GENERIC;
-    }
-
-    LOG_INFO(SERVER_LOG_ID, "replay: running on {}", f_detector.backendName());
-
-    std::array<cv::Mat, EXPECTED_CAMERA_COUNT> frames;
-    DartDetectorResult result;
-
-    for(const auto& [uuid, paths] : sets)
-    {
-        uint32_t loaded = 0;
-        for(uint32_t cam = 0; cam < EXPECTED_CAMERA_COUNT; cam++)
-        {
-            frames[cam] = cv::Mat();
-            if(paths[cam].empty()) continue;
-#if CV_VERSION_MAJOR > 4 || (CV_VERSION_MAJOR == 4 && CV_VERSION_MINOR >= 11)
-            frames[cam] = cv::imread(paths[cam], cv::IMREAD_COLOR_RGB);
-#else
-            frames[cam] = cv::imread(paths[cam], cv::IMREAD_COLOR);
-            if(!frames[cam].empty()) cv::cvtColor(frames[cam], frames[cam], cv::COLOR_BGR2RGB);
-#endif
-            if(frames[cam].empty()) continue;
-            loaded++;
-        }
-        if(loaded == 0) continue;
-
-        // Each set is an independent board, so it starts from an empty one.
-        // Without this, darts confirmed in the previous capture stay in the
-        // conditioning and the next capture is scored against someone else's
-        // board.
-        f_detector.reset();
-
-        // A capture is one still frame of a board that may hold several darts,
-        // and the detector finds at most one per cycle — it has to see the
-        // first one, condition on it, and look again. Replaying a set once
-        // therefore only ever reports the first dart, and never exercises the
-        // conditioning channels at all, which is precisely the part of the
-        // pipeline a replay is worth running to check.
-        //
-        // Repeat until a pass produces nothing: the confirm streak needs a few
-        // identical passes per dart, and the run stops on its own once the
-        // model says there is nothing left.
-        std::string darts;
-        uint32_t    found  = 0;
-        uint32_t    passes = 0;
-        long long   totalMs = 0;
-
-        for(uint32_t pass = 0; pass < REPLAY_MAX_PASSES; pass++)
-        {
-            const auto t0 = std::chrono::steady_clock::now();
-            const bool ran = f_detector.run(frames, nullptr, result);
-            totalMs += std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now() - t0).count();
-            passes++;
-
-            if(!ran)
-            {
-                LOG_WARNING(SERVER_LOG_ID, "{}: inference did not run ({} images loaded)",
-                            uuid, loaded);
-                break;
-            }
-
-            for(const DartDetection& d : result.newDarts)
-            {
-                char buf[64];
-                std::snprintf(buf, sizeof(buf), " (angle %.1f r %.3f)",
-                              static_cast<double>(d.angle),
-                              static_cast<double>(d.normalizedRadius));
-                darts += buf;
-                found++;
-            }
-            if(found >= MAX_REPLAY_DARTS) break;
-        }
-
-        LOG_INFO(SERVER_LOG_ID, "{}: {} dart(s) in {} passes, {} ms clear={}{} — {}",
-                 uuid, found, passes, totalMs, result.boardClear ? "Y" : "N",
-                 darts.empty() ? std::string(" none") : darts,
-                 result.status);
-    }
-
-    f_detector.shutdown();
-    shutdownWireCalibration();
-    LOG_INFO(SERVER_LOG_ID, "replay complete");
-    return STATUS_OK;
 }

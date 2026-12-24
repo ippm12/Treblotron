@@ -320,10 +320,11 @@
       }
     },
     "files": {
-      "locator.fp32.onnx": "43b89fa160a29fc52e92bd91972d3bffed53f587f2dee058e7c5622163a1e160",
+      "locator.fp32.onnx": "1db3985c6fd7ba032f0f029ddd4fc566f103229d8a65dae9747b83e714fb5ca7",
       "locator.int8.onnx": "346fe441371fff9c6af86a2bfb5ff25cdcce57331c30127e7e0b067e1316e832",
       "locator.trt-qdq.onnx": "aa40c49b534273db8a04f857964313263430ea48f31aa2474f505571769f5bda"
     }
   },
-  "reference_sha256": "f0dd121571be13b13dd7bc16340ed879a01b2a18d29850cf8bcba854dce0d0b6"
+  "reference_sha256": "1371cad694666d668b0497210c9fab8a725bdf44dfc357894949307a2d0d747b",
+  "validation_sha256": "a8d4d012e78b10cd60943da84388d0244525e7ee425e48d53e774a1308ca1fa7"
 }

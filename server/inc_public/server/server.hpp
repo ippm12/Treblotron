@@ -40,7 +40,7 @@ struct DartServerConfig
      * These are the defaults the server runs on, not the last word. A connected
      * client sends its own — the settings screen is on the board, where the
      * person adjusting them can see the effect — and that overrides these for
-     * the life of the session. What is left here is what --replay uses, and
+     * the life of the session. What is left here is what --replay-visits uses, and
      * what a session runs on before its client has said anything.
      */
     DartVisionSettings settings;
@@ -96,16 +96,6 @@ void shutdownServerModule();
  * everything loaded and ran.
  */
 Status runServerSelfTest(const DartServerConfig& config);
-
-/**
- * Feed saved camera triples through the detector instead of the network.
- * `captureDir` holds the PNG sets written by saveAllCameraFrames():
- * {uuid}_cam0.png, {uuid}_cam1.png, {uuid}_cam2.png. Requires a wire
- * calibration at `calibrationPath`. Logs a decoded dart position per triple.
- */
-Status runServerReplay(const DartServerConfig& config,
-                       const std::string& captureDir,
-                       const std::string& calibrationPath);
 
 // Replay entire temporal sequences with per-visit calibration and no labels.
 Status runVisitReplay(const DartServerConfig& config, const std::string& input);

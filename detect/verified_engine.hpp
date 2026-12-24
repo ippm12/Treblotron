@@ -51,7 +51,7 @@ inline bool matches(const std::string& planPath, const std::string& onnxPath,
     std::string version, extra;
     uint32_t onnxCrc = 0, planCrc = 0, actualOnnxCrc = 0;
     if(!(receipt >> version >> std::hex >> onnxCrc >> planCrc)
-    || version != "TREBLOTRON_VERIFIED_ENGINE_V1" || (receipt >> extra)) return false;
+    || version != "TREBLOTRON_VERIFIED_ENGINE_V2" || (receipt >> extra)) return false;
     return !plan.empty() && fileCrc32(onnxPath, actualOnnxCrc)
         && onnxCrc == actualOnnxCrc && planCrc == crc32(plan);
 }

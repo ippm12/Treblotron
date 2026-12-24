@@ -17,7 +17,6 @@
 #include "blazepalm_anchors.hpp"
 
 #include <opencv2/core.hpp>
-#include <opencv2/dnn.hpp>
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
@@ -26,8 +25,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <chrono>
-#include <fstream>
-#include <iterator>
 #include <mutex>
 #include <optional>
 
@@ -43,111 +40,14 @@
 
 namespace
 {
-    // ----- Autoregressive dart detector (multicam_unet_ar) -----
-    //
-    // Model file names are joined onto DartDetectorConfig::modelDir at load
-    // time. TensorRT uses offline-built engines verified against this bundle;
-    // DirectML and CPU load the same float ONNX exports directly.
-    constexpr const char* ONNX_REL = "regnetx_fast/multicam_unet_ar_heatmap_only.onnx";
-
-    // Written next to the ONNX by DartModelTraining's exporter, naming the
-    // conditioning layout that export expects. Checked before anything loads:
-    // a 10-channel and a 21-channel export are the same file name, the same
-    // output shapes and the same node names, so the only symptom of feeding one
-    // the other's conditioning is worse detection — which is indistinguishable
-    // from a bad camera angle until someone measures it. A three-month-stale
-    // model already cost one long debugging session that way.
-    constexpr const char* COND_JSON_REL = "regnetx_fast/multicam_unet_ar_heatmap_only.cond.json";
-    constexpr const char* COND_KIND     = "instance_v1";
-
-    // Tensor names — must match the ONNX export in DartModelTraining/export.py.
-    constexpr const char* INPUT_NAME  = "input";
-    constexpr const char* OUT_HEATMAP = "heatmap";
-
-    // Model IO shapes (must match the ONNX export).
-    constexpr uint32_t INPUT_W  = 720;
-    constexpr uint32_t INPUT_H  = 720;
+    constexpr uint32_t INPUT_W = 720;
     constexpr uint32_t OUTPUT_W = 360;
     constexpr uint32_t OUTPUT_H = 360;
-    constexpr uint32_t N_CAMS   = EXPECTED_CAMERA_COUNT;
-
-    // ----- Conditioning layout: "instance_v1", 21 channels -----------------
-    //
-    // How the model is told which darts have already been counted. The layout
-    // is assembled in exactly one place in DartModelTraining —
-    // dart_instances.conditioning_channels — and this mirrors it:
-    //
-    //   0..8    3 cameras x RGB, camera-major (cam0 RGB, cam1 RGB, cam2 RGB)
-    //   9..17   per-dart masks, camera-major: 9 + cam*MAX_COND_DARTS + slot
-    //   18..20  per-dart tip Gaussian, one per slot, shared across cameras
-    //
-    // The predecessor was a single channel holding a Gaussian per counted dart
-    // and nothing else. Telling the model *where a counted dart's pixels are*,
-    // rather than only where its tip is, is the whole point of the change: a
-    // dart it can positively account for is one it cannot re-find.
-    //
-    // A slot's mask and its tip channel describe the same dart, and the pairing
-    // is load-bearing — a mask says where a dart is but not which end is the
-    // tip. Slot assignment is arbitrary but must be consistent within a forward
-    // pass, so darts occupy slots in the order they were counted and keep them.
-    constexpr uint32_t MAX_COND_DARTS = 3;   // tip_masks.MAX_DARTS
-
-    constexpr uint32_t COND_MASK_BASE = 3u * N_CAMS;                          // 9
-    constexpr uint32_t COND_TIP_BASE  = COND_MASK_BASE + N_CAMS * MAX_COND_DARTS;  // 18
-    constexpr uint32_t COND_CHANNELS  = N_CAMS * MAX_COND_DARTS + MAX_COND_DARTS;  // 12
-
-    constexpr uint32_t INPUT_C = COND_TIP_BASE + MAX_COND_DARTS;             // 21
-
-    // Gaussian sigma for the tip channels — matches the bundle's .cond.json
-    // ("mask_sigma": 5.0), which is written next to the ONNX by the exporter.
-    constexpr float MASK_SIGMA     = 5.0f;
-    constexpr int   MASK_RADIUS_PX = 20;  // ~4 sigma — per heatmap_dataset.py
-
-    // A detection within this distance (template-space px) of a running
-    // candidate is treated as the same dart.
+    constexpr uint32_t N_CAMS = EXPECTED_CAMERA_COUNT;
     constexpr float DART_MATCH_RADIUS_PX = 16.0f;
-
-    // Template-space geometry — shared with wire_calibration.cpp.
     constexpr float TEMPLATE_CENTER = 360.0f;
     constexpr float BOARD_RADIUS_PX = float(DartBoardGeometry::Template::DOUBLE_OUTER_PX);
-
-    // Heatmap → template scale (720 / 360 = 2).
-    constexpr float HEATMAP_TO_TEMPLATE = static_cast<float>(INPUT_W) / OUTPUT_W;
-
-    // Accept peaks out to the catch-ring so misses just outside the double
-    // wire can still be recorded.
-    constexpr float MAX_DETECT_RADIUS = 1.35f;
-
-    constexpr size_t INPUT_FLOATS   = static_cast<size_t>(INPUT_C) * INPUT_H * INPUT_W;
     constexpr size_t HEATMAP_FLOATS = static_cast<size_t>(OUTPUT_H) * OUTPUT_W;
-    constexpr size_t PLANE_FLOATS   = static_cast<size_t>(INPUT_H) * INPUT_W;
-
-    // ----- Dart segmentation U-Net (pre-stage to the AR detector) -----
-    //
-    // Runs once per cycle on a batch of all 3 cameras' raw 1280x720 frames
-    // downscaled to 640x360. Output is a per-camera foreground logit map at
-    // 360x640. We threshold (sigmoid > 0.5, equivalent to logit > 0), upsample
-    // to native, multiply with the raw RGB to zero out background, and only
-    // then warp the masked image into the 720x720 canonical view fed to the AR
-    // detector. See models/regnetx_fast/README.md for the contract.
-    constexpr const char* SEG_ONNX_REL = "regnetx_fast/dart_seg_unet.onnx";
-
-    constexpr const char* SEG_INPUT_NAME  = "input";
-    constexpr const char* SEG_OUTPUT_NAME = "logits";
-
-    constexpr uint32_t SEG_BATCH = N_CAMS;  // ONNX is fixed batch=3
-    constexpr uint32_t SEG_C     = 3;
-    constexpr uint32_t SEG_H     = 360;
-    constexpr uint32_t SEG_W     = 640;
-
-    constexpr size_t SEG_PLANE_FLOATS   = static_cast<size_t>(SEG_H) * SEG_W;
-    constexpr size_t SEG_PER_CAM_FLOATS = static_cast<size_t>(SEG_C) * SEG_PLANE_FLOATS;
-    constexpr size_t SEG_INPUT_FLOATS   = static_cast<size_t>(SEG_BATCH) * SEG_PER_CAM_FLOATS;
-    constexpr size_t SEG_OUTPUT_FLOATS  = static_cast<size_t>(SEG_BATCH) * SEG_PLANE_FLOATS;
-
-    // Native camera resolution. Used as the warp source size after masking.
-    constexpr uint32_t NATIVE_W = 1280;
-    constexpr uint32_t NATIVE_H = 720;
 
     // ----- BlazePalm (presence-only hand detector) -----
     //
@@ -245,170 +145,6 @@ namespace
     }
 
 
-    /**
-     * Verify the AR export declares the conditioning layout this file builds.
-     *
-     * Deliberately a substring scan rather than a JSON parse: the sidecar is
-     * four lines emitted by one known writer, and pulling a JSON dependency
-     * into detect/ to read it would cost more than it protects. If the file
-     * ever grows structure, this becomes wrong in the safe direction — it stops
-     * finding what it needs and refuses to load.
-     */
-    bool conditioningMatches(const std::string& path)
-    {
-        std::ifstream in(path, std::ios::binary);
-        if(!in)
-        {
-            LOG_ERROR(DETECT_LOG_ID,
-                      "missing {} — this build needs the '{}' conditioning layout, and "
-                      "without the sidecar there is no way to tell what the ONNX beside "
-                      "it expects. Re-export from DartModelTraining.", path, COND_KIND);
-            return false;
-        }
-
-        const std::string text((std::istreambuf_iterator<char>(in)),
-                                std::istreambuf_iterator<char>());
-
-        const std::string wanted = std::string("\"") + COND_KIND + "\"";
-        if(text.find("\"cond_kind\"") == std::string::npos
-        || text.find(wanted) == std::string::npos)
-        {
-            LOG_ERROR(DETECT_LOG_ID,
-                      "{} does not declare cond_kind {} — the ONNX beside it was trained "
-                      "on a different conditioning layout than this build packs. "
-                      "Re-export the autoregressive model. Sidecar says: {}",
-                      path, wanted, text);
-            return false;
-        }
-
-        // Sigma is the other half of the contract and is one number; a mismatch
-        // would blur or sharpen every tip channel relative to training.
-        const size_t sigmaKey = text.find("\"mask_sigma\"");
-        if(sigmaKey != std::string::npos)
-        {
-            const size_t digit = text.find_first_of("0123456789", sigmaKey);
-            const double declared = (digit == std::string::npos)
-                                  ? -1.0
-                                  : std::strtod(text.c_str() + digit, nullptr);
-            if(std::fabs(declared - MASK_SIGMA) > 1e-6)
-            {
-                LOG_ERROR(DETECT_LOG_ID,
-                          "{} declares mask_sigma {} but this build rasterizes {}",
-                          path, declared, MASK_SIGMA);
-                return false;
-            }
-        }
-
-        LOG_INFO(DETECT_LOG_ID, "AR conditioning: {} ({} channels, sigma {})",
-                 COND_KIND, INPUT_C, MASK_SIGMA);
-        return true;
-    }
-
-
-    /**
-     * Rasterize a Gaussian spot at (cx, cy) into a 720x720 float plane using
-     * element-wise max — mirrors heatmap_dataset.py:generate_heatmap.
-     *
-     * Quantized to 1/255 on the way in. That is not rounding for its own sake:
-     * dart_instances.conditioning_channels builds the whole block as uint8 and
-     * the caller divides by 255, precisely so that training and every consumer
-     * see bit-identical values instead of one quantising and the other not.
-     * Truncating (not rounding) matches numpy's astype(np.uint8).
-     *
-     * The window is +/-4 sigma, and the integer origin comes from truncating
-     * the centre rather than rounding it, again to match generate_heatmap's
-     * int(hy) - radius.
-     */
-    void addGaussianToPlane(float* plane, float cx, float cy)
-    {
-        const int ix = static_cast<int>(cx);
-        const int iy = static_cast<int>(cy);
-        const int x0 = std::max(0, ix - MASK_RADIUS_PX);
-        const int y0 = std::max(0, iy - MASK_RADIUS_PX);
-        const int x1 = std::min(static_cast<int>(INPUT_W), ix + MASK_RADIUS_PX + 1);
-        const int y1 = std::min(static_cast<int>(INPUT_H), iy + MASK_RADIUS_PX + 1);
-        const float twoSigmaSq = 2.0f * MASK_SIGMA * MASK_SIGMA;
-
-        for(int y = y0; y < y1; y++)
-        {
-            float* row = plane + static_cast<size_t>(y) * INPUT_W;
-            const float dy = static_cast<float>(y) - cy;
-            for(int x = x0; x < x1; x++)
-            {
-                const float dx = static_cast<float>(x) - cx;
-                const float g  = std::exp(-(dx * dx + dy * dy) / twoSigmaSq);
-                const float q  = std::trunc(g * 255.0f) * (1.0f / 255.0f);
-                if(q > row[x]) row[x] = q;
-            }
-        }
-    }
-
-
-    /**
-     * The connected blob of `mask` under (cx, cy), as a 0/255 mask.
-     *
-     * The tip is where the model put the dart's point, which sits at the very
-     * edge of its silhouette and lands a pixel or two outside it often enough
-     * to matter — hence the small search window rather than a single sample.
-     * Mirrors silhouette_geom._component_at, which exists for the same reason.
-     *
-     * Returns false when there is no mask nearby at all.
-     */
-    bool componentUnderTip(const cv::Mat& mask, float cx, float cy, cv::Mat& out)
-    {
-        constexpr int SEARCH_PX = 6;
-
-        cv::Mat labels, stats, centroids;
-        const int n = cv::connectedComponentsWithStats(mask, labels, stats, centroids, 8);
-        if(n <= 1) return false;
-
-        const int tx = static_cast<int>(std::lround(cx));
-        const int ty = static_cast<int>(std::lround(cy));
-
-        int   best  = 0;
-        float bestD = static_cast<float>(SEARCH_PX * SEARCH_PX + 1);
-        for(int y = std::max(0, ty - SEARCH_PX);
-                y < std::min(labels.rows, ty + SEARCH_PX + 1); y++)
-        {
-            for(int x = std::max(0, tx - SEARCH_PX);
-                    x < std::min(labels.cols, tx + SEARCH_PX + 1); x++)
-            {
-                const int label = labels.at<int>(y, x);
-                if(label == 0) continue;
-                const float dx = static_cast<float>(x - tx);
-                const float dy = static_cast<float>(y - ty);
-                const float d2 = dx * dx + dy * dy;
-                if(d2 < bestD) { bestD = d2; best = label; }
-            }
-        }
-        if(best == 0) return false;
-
-        cv::compare(labels, best, out, cv::CMP_EQ);
-        return true;
-    }
-
-
-    /**
-     * Expand a 0/255 binary mask into a float plane of 0.0 / 1.0.
-     *
-     * The training block is uint8 divided by 255, so a set pixel is exactly
-     * 1.0f — worth spelling out rather than multiplying, because 255/255 in
-     * float is exact but only by luck of the value.
-     */
-    void packMaskPlane(const cv::Mat& mask, float* plane)
-    {
-        for(uint32_t r = 0; r < INPUT_H; r++)
-        {
-            const uint8_t* s = mask.ptr(r);
-            float*         d = plane + static_cast<size_t>(r) * INPUT_W;
-            for(uint32_t c = 0; c < INPUT_W; c++)
-            {
-                d[c] = s[c] ? 1.0f : 0.0f;
-            }
-        }
-    }
-
-
     /** Pack an HWC-interleaved RGB8 Mat into an NHWC float32 [0, 1] buffer. */
     void packNhwcNormalized(const cv::Mat& src, float* dst, uint32_t w, uint32_t h)
     {
@@ -466,13 +202,11 @@ struct DartDetector::Impl
         std::sort(samples.begin(),samples.begin()+n);
         char line[160];
         std::snprintf(line,sizeof(line),"|%s   Detector loop   %.1f ms    p50 %.1f    p95 %.1f ms    n=%u",
-            temporal ? temporal->precision.c_str() : "Legacy", ms,
+            temporal->precision.c_str(), ms,
             (samples[(n-1)/2]+samples[n/2])*.5,samples[(95*n+99)/100-1],unsigned(n));
         return line;
     }
 
-    std::unique_ptr<InferenceBackend::Model> dart;
-    std::unique_ptr<InferenceBackend::Model> seg;
     std::unique_ptr<InferenceBackend::Model> palm;
     std::unique_ptr<InferenceBackend::Model> landmark;
 
@@ -499,40 +233,8 @@ struct DartDetector::Impl
 
     std::vector<CandidateDart> candidates;
 
-    /**
-     * A dart that has been counted, and the pixels it owns in each camera.
-     *
-     * The mask is captured once, at the moment of confirmation, and never
-     * recomputed. It has to be: it is the difference between the segmenter's
-     * output now and its output before this dart landed, and that earlier
-     * output is gone by the next cycle.
-     */
-    struct ConfirmedDart
-    {
-        PolarDart polar;
-        /** 720x720 CV_8UC1, 0/255. Empty for a camera that had no frame. */
-        cv::Mat   instance[N_CAMS];
-    };
-
-    // Confirmed darts — written into the conditioning channels of the input
-    // tensor each cycle so the AR model only hunts for the NEXT dart. Cleared
-    // on reset() and on entry to Removing.
-    std::vector<ConfirmedDart> confirmedDarts;
-
-    /**
-     * Per camera, the union of every warped seg mask captured at a
-     * confirmation so far — M_j in the training derivation.
-     *
-     * A new dart's own mask is the current seg output minus this, which is the
-     * only way to recover one dart from a segmenter that emits every dart at
-     * once. Kept as a running union rather than "the last snapshot" to match
-     * build_conditioning, and because a union cannot shrink when a frame drops
-     * a dart the segmenter previously found.
-     */
-    cv::Mat condUnion[N_CAMS];
-
-    /** This cycle's warped binary seg mask, filled lazily on a confirmation. */
-    cv::Mat maskWarped[N_CAMS];
+    // Preview points only. The pipeline owns accepted masks, tips and features.
+    std::vector<PolarDart> confirmedDarts;
 
     // Wall-clock, not cycle counts: the cycle rate is a property of the backend
     // (~4 Hz on CPU, 30-55 Hz on a GPU), so counting cycles made the real
@@ -560,11 +262,6 @@ struct DartDetector::Impl
 
     // Per-camera scratch, recycled each cycle so we don't reallocate.
     cv::Mat soft[N_CAMS];
-    cv::Mat maskNative[N_CAMS];  // 1280x720 CV_8UC1 binary mask
-    cv::Mat masked[N_CAMS];      // 1280x720 RGB8, raw masked by mask
-    cv::Mat warped[N_CAMS];      // 720x720   RGB8, masked + warped
-    cv::Mat arBlob[N_CAMS];      // (1,3,720,720) CV_32F — blobFromImage dst
-    cv::Mat segBlob;             // (1,3,360,640) CV_32F — inline seg prep
     cv::Mat palmResized;         // 192x192 RGB8
     cv::Mat landmarkCropRgb;     // 224x224 RGB8
 
@@ -574,16 +271,10 @@ struct DartDetector::Impl
     uint32_t           latestHeatmapW = 0;
     uint32_t           latestHeatmapH = 0;
 
-    static const cv::Mat s_emptyMat;
-
     std::string formatStatus() const;
     std::optional<Hand> runPalmStage(const std::array<cv::Mat, N_CAMS>& rawFrames);
     void        decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDetectorResult& out);
-    void        captureInstanceMasks(ConfirmedDart& dart);
-    void        clearConditioning();
 };
-
-const cv::Mat DartDetector::Impl::s_emptyMat;
 
 
 // ============================================================================
@@ -606,22 +297,6 @@ Status DartDetector::build(const DartDetectorConfig& config,
     {
         if(onProgress) onProgress(pct, 0, phase);
     };
-
-    // Checked before the backend is even created: a contract mismatch is not
-    // something to discover after a multi-minute engine build.
-    const char* choice=std::getenv("TREBLOTRON_DETECTOR");
-    const std::string mode=choice ? choice : "temporal";
-    if(mode!="legacy" && mode!="temporal" && mode!="int8") return STATUS_ERROR_GENERIC;
-#if defined(TREBLOTRON_INFER_CPU)
-    constexpr bool cpu=true;
-#else
-    constexpr bool cpu=false;
-#endif
-    if((cpu || mode=="legacy" || config.stillFrameConditioning) &&
-       !conditioningMatches(joinPath(config.modelDir, COND_JSON_REL)))
-    {
-        return STATUS_ERROR_GENERIC;
-    }
 
     m_impl->backend = createInferenceBackend();
     if(!m_impl->backend)
@@ -656,58 +331,19 @@ Status DartDetector::build(const DartDetectorConfig& config,
         };
     };
 
-    if(mode!="legacy" && !config.stillFrameConditioning && !cpu)
-    {
-        m_impl->temporal=std::make_unique<TemporalPipeline>();
-#ifdef TREBLOTRON_INFER_TENSORRT
-        constexpr bool useInt8=true;
+#if defined(TREBLOTRON_INFER_TENSORRT)
+    constexpr bool useInt8 = true;
+#elif defined(TREBLOTRON_INFER_DIRECTML)
+    const char* precision = std::getenv("TREBLOTRON_PRECISION");
+    const bool useInt8 = precision && std::strcmp(precision, "int8") == 0;
 #else
-        const bool useInt8=mode=="int8";
+    constexpr bool useInt8 = false;
 #endif
-        if(!m_impl->temporal->load(*m_impl->backend,joinPath(config.modelDir,"temporal_v1"),
-                                    useInt8,onProgress,abort)) return STATUS_ERROR_GENERIC;
-        LOG_INFO(DETECT_LOG_ID,"Temporal segmenter and locator {}",m_impl->temporal->precision);
-    }
-    else
-    {
-        // ---- Dart detector -------------------------------------------------
-        report(0.02f, "Loading dart detector");
-        {
-            InferenceBackend::ModelSpec spec;
-            spec.onnxPath   = joinPath(config.modelDir, ONNX_REL);
-            spec.prebuiltPaths = {
-                joinPath(config.modelDir, "regnetx_fast/engines/ar.int8.plan"),
-                joinPath(config.modelDir, "regnetx_fast/engines/ar.fp16.plan"),
-            };
-            spec.inputs  = {{INPUT_NAME, {1, static_cast<int>(INPUT_C),
-                                          static_cast<int>(INPUT_H), static_cast<int>(INPUT_W)}}};
-            spec.outputs = {{OUT_HEATMAP, {1, static_cast<int>(OUTPUT_H), static_cast<int>(OUTPUT_W)}}};
-
-            m_impl->dart = m_impl->backend->load(spec, sub(0.02f, 0.42f, "Building dart detector"), abort);
-            if(!m_impl->dart) return STATUS_ERROR_GENERIC;
-        }
-        if(abort.load(std::memory_order_acquire)) return STATUS_ERROR_GENERIC;
-
-        // ---- Dart segmentation ---------------------------------------------
-        report(0.43f, "Loading dart segmentation");
-        {
-            InferenceBackend::ModelSpec spec;
-            spec.onnxPath   = joinPath(config.modelDir, SEG_ONNX_REL);
-            spec.prebuiltPaths = {
-                joinPath(config.modelDir, "regnetx_fast/engines/seg.int8.plan"),
-                joinPath(config.modelDir, "regnetx_fast/engines/seg.fp16.plan"),
-            };
-            spec.inputs  = {{SEG_INPUT_NAME, {static_cast<int>(SEG_BATCH), static_cast<int>(SEG_C),
-                                              static_cast<int>(SEG_H), static_cast<int>(SEG_W)}}};
-            spec.outputs = {{SEG_OUTPUT_NAME, {static_cast<int>(SEG_BATCH), 1,
-                                               static_cast<int>(SEG_H), static_cast<int>(SEG_W)}}};
-
-            m_impl->seg = m_impl->backend->load(spec, sub(0.43f, 0.60f, "Building dart segmentation"), abort);
-            if(!m_impl->seg) return STATUS_ERROR_GENERIC;
-        }
-        if(abort.load(std::memory_order_acquire)) return STATUS_ERROR_GENERIC;
-
-    }
+    auto pipeline = std::make_unique<TemporalPipeline>();
+    if(!pipeline->load(*m_impl->backend, joinPath(config.modelDir, "temporal_v1"),
+                       useInt8, onProgress, abort)) return STATUS_ERROR_GENERIC;
+    LOG_INFO(DETECT_LOG_ID, "Dart segmenter and locator {}", pipeline->precision);
+    m_impl->temporal = std::move(pipeline);
 
     if(config.enableHandFilter)
     {
@@ -787,8 +423,6 @@ void DartDetector::shutdown()
     m_impl->temporal.reset();
     m_impl->landmark.reset();
     m_impl->palm.reset();
-    m_impl->seg.reset();
-    m_impl->dart.reset();
     if(m_impl->backend)
     {
         m_impl->backend->shutdown();
@@ -815,7 +449,7 @@ void DartDetector::applyTuning(const DartTuning& tuning)
 void DartDetector::reset()
 {
     m_impl->candidates.clear();
-    m_impl->clearConditioning();
+    m_impl->confirmedDarts.clear();
     m_impl->collection = {};
     m_impl->loops = 0;
     m_impl->quietFrames = 0;
@@ -852,7 +486,6 @@ void DartDetector::interruptStream()
     for(auto& seen:m_impl->palmRecent) seen=false;
 }
 
-bool DartDetector::usesTemporalModel() const { return bool(m_impl->temporal); }
 
 bool DartDetector::isBoardClear() const
 {
@@ -878,8 +511,7 @@ bool DartDetector::makePreview(const std::array<cv::Mat, EXPECTED_CAMERA_COUNT>&
     for(unsigned offset = 0; offset < rawFrames.size(); ++offset)
     {
         const unsigned cam = (firstCamera + offset) % rawFrames.size();
-        if(rawFrames[cam].empty() || (m_impl->temporal ? m_impl->soft[cam].empty()
-                                                       : m_impl->warped[cam].empty())) continue;
+        if(rawFrames[cam].empty() || m_impl->soft[cam].empty()) continue;
         cv::Mat aligned;
         if(!warpCameraFrame(cam, rawFrames[cam], aligned)) continue;
         out.sequence = sequence;
@@ -889,14 +521,9 @@ bool DartDetector::makePreview(const std::array<cv::Mat, EXPECTED_CAMERA_COUNT>&
         cv::Mat image, mask, smallBoard;
         cv::resize(rawFrames[cam], image, cameraSize, 0, 0, cv::INTER_AREA);
         out.rgb.assign(image.data, image.data + P::cameraPixels * 3);
-        // Area reduction preserves narrow dart shafts in the small preview.
-        if(m_impl->temporal)
-        {
-            cv::Mat prob;
-            cv::resize(m_impl->soft[cam],prob,cameraSize,0,0,cv::INTER_LINEAR);
-            cv::compare(prob,.5,mask,cv::CMP_GE);
-        }
-        else cv::resize(m_impl->maskNative[cam], mask, cameraSize, 0, 0, cv::INTER_AREA);
+        cv::Mat prob;
+        cv::resize(m_impl->soft[cam],prob,cameraSize,0,0,cv::INTER_LINEAR);
+        cv::compare(prob,.5,mask,cv::CMP_GE);
         out.maskBits.assign(P::cameraPixels/8, 0);
         for(int i=0; i<P::cameraPixels; ++i)
             if(mask.data[i]) out.maskBits[i/8] |= 1u << (i%8);
@@ -916,27 +543,19 @@ bool DartDetector::makePreview(const std::array<cv::Mat, EXPECTED_CAMERA_COUNT>&
         for(const auto& d : m_impl->confirmedDarts)
         {
             if(out.tips.size() >= 512) break;
-            out.tips.push_back(std::clamp(cvRound(d.polar.templateX * P::boardSize / INPUT_W),0,P::boardSize-1));
-            out.tips.push_back(std::clamp(cvRound(d.polar.templateY * P::boardSize / INPUT_W),0,P::boardSize-1));
+            out.tips.push_back(std::clamp(cvRound(d.templateX * P::boardSize / INPUT_W),0,P::boardSize-1));
+            out.tips.push_back(std::clamp(cvRound(d.templateY * P::boardSize / INPUT_W),0,P::boardSize-1));
         }
         return true;
     }
     return false;
 }
 
-const cv::Mat& DartDetector::warpedFrame(uint32_t camIndex) const
-{
-    if(camIndex >= N_CAMS) return Impl::s_emptyMat;
-    return m_impl->warped[camIndex];
-}
-
-
 // ============================================================================
 // Inference
 // ============================================================================
 
 bool DartDetector::run(const std::array<cv::Mat, EXPECTED_CAMERA_COUNT>& rawFrames,
-                       const float* const segPlanes[EXPECTED_CAMERA_COUNT],
                        DartDetectorResult& out)
 {
     const auto started=Impl::Clock::now();
@@ -952,229 +571,50 @@ bool DartDetector::run(const std::array<cv::Mat, EXPECTED_CAMERA_COUNT>& rawFram
         return false;
     };
 
-    if(auto* t=m_impl->temporal.get())
-    {
-        if(t->changed()) reset();
-        for(unsigned c=0;c<N_CAMS;++c)
-            if(rawFrames[c].empty() || !isCameraCalibrated(c))
-            {
-                m_impl->quietFrames=0;
-                return unavailable();
-            }
-        if(!t->seeded)
+    auto* t=m_impl->temporal.get();
+    if(!t) return unavailable();
+    if(t->changed()) reset();
+    for(unsigned c=0;c<N_CAMS;++c)
+        if(rawFrames[c].empty() || !isCameraCalibrated(c))
         {
-            // Wait for a quiet pass over all three palm views. The operator
-            // must start/reset with a clear board. No stale dart may be scored
-            // before a reference has been captured.
-            const auto hand=m_impl->runPalmStage(rawFrames);
-            if(!hand) return unavailable();
-            cv::Mat sample(3*36,64,CV_8UC3);
-            for(int c=0;c<3;++c)
-                cv::resize(rawFrames[c],sample.rowRange(c*36,c*36+36),{64,36},0,0,cv::INTER_AREA);
-            if(*hand!=Impl::Hand::Absent) m_impl->quietFrames=0;
-            else if(m_impl->seedSample.empty() ||
-                    cv::norm(sample,m_impl->seedSample,cv::NORM_L1)>sample.total()*3*4)
-                m_impl->quietFrames=1;
-            else ++m_impl->quietFrames;
-            m_impl->seedSample=sample;
-            out.boardClear=false;
-            out.status="Waiting for a stable empty board";
-            if(m_impl->quietFrames >= (m_impl->config.enableHandFilter ? 3 : 1))
-            {
-                if(!t->encode(rawFrames) || !t->seed()) return unavailable();
-                out.boardClear=true;
-                out.status="Empty reference saved";
-            }
-            return true;
+            m_impl->quietFrames=0;
+            return unavailable();
         }
-        if(!t->encode(rawFrames) || !t->propose(m_impl->soft)) return unavailable();
+    if(!t->seeded)
+    {
+        // Wait for a quiet pass over all three palm views. The operator
+        // must start/reset with a clear board. No stale dart may be scored
+        // before a reference has been captured.
         const auto hand=m_impl->runPalmStage(rawFrames);
-        if(!t->locator->wait() || !hand || t->changed()) return unavailable();
-        const auto peak=findDartHeatmapPeak(t->locator->output(1),HEATMAP_FLOATS);
-        if(!peak.valid() || !std::isfinite(t->locator->output(0)[0])) return unavailable();
-        m_impl->decodeAndTrack(*hand,peak,out);
-        if(!t->seeded) return unavailable();
-        out.boardClear=isBoardClear();
-        out.status=m_impl->formatStatus()+m_impl->timing(started);
+        if(!hand) return unavailable();
+        cv::Mat sample(3*36,64,CV_8UC3);
+        for(int c=0;c<3;++c)
+            cv::resize(rawFrames[c],sample.rowRange(c*36,c*36+36),{64,36},0,0,cv::INTER_AREA);
+        if(*hand!=Impl::Hand::Absent) m_impl->quietFrames=0;
+        else if(m_impl->seedSample.empty() ||
+                cv::norm(sample,m_impl->seedSample,cv::NORM_L1)>sample.total()*3*4)
+            m_impl->quietFrames=1;
+        else ++m_impl->quietFrames;
+        m_impl->seedSample=sample;
+        out.boardClear=false;
+        out.status="Waiting for a stable empty board";
+        if(m_impl->quietFrames >= (m_impl->config.enableHandFilter ? 3 : 1))
+        {
+            if(!t->encode(rawFrames) || !t->seed()) return unavailable();
+            out.boardClear=true;
+            out.status="Empty reference saved";
+        }
         return true;
     }
-
-    if(!m_impl->dart || !m_impl->seg)
-    {
-        return unavailable();
-    }
-
-    // ----- Which cameras are usable this cycle? -------------------------
-    uint32_t contributing = 0;
-    bool     usable[N_CAMS] = {};
-    for(uint32_t i = 0; i < N_CAMS; i++)
-    {
-        m_impl->warped[i] = cv::Mat();
-        usable[i] = !rawFrames[i].empty() && isCameraCalibrated(i);
-        if(usable[i]) contributing++;
-    }
-    if(contributing == 0)
-    {
-        return unavailable();
-    }
-
-    // ----- Seg pre-stage: fill the batched NCHW input --------------------
-    // Callers that already produced the prepped plane (the local pipeline
-    // does it on the capture threads, in parallel with each other) hand it
-    // straight in; otherwise we resize + normalize here. Missing cameras get
-    // a zero plane — the seg model has fixed batch=3.
-    float* segIn = m_impl->seg->input(0);
-    for(uint32_t cam = 0; cam < N_CAMS; cam++)
-    {
-        float* dst = segIn + cam * SEG_PER_CAM_FLOATS;
-        if(!usable[cam])
-        {
-            std::memset(dst, 0, SEG_PER_CAM_FLOATS * sizeof(float));
-            continue;
-        }
-
-        const float* prepped = segPlanes ? segPlanes[cam] : nullptr;
-        if(prepped)
-        {
-            std::memcpy(dst, prepped, SEG_PER_CAM_FLOATS * sizeof(float));
-            continue;
-        }
-
-        // Inline prep — matches dart_seg_dataset.py: resize to 640x360
-        // (INTER_LINEAR), /255, HWC→CHW. Frames are already RGB.
-        cv::dnn::blobFromImage(rawFrames[cam], m_impl->segBlob,
-                               /*scalefactor*/ 1.0 / 255.0,
-                               /*size*/        cv::Size(static_cast<int>(SEG_W),
-                                                        static_cast<int>(SEG_H)),
-                               /*mean*/        cv::Scalar(),
-                               /*swapRB*/      false,
-                               /*crop*/        false,
-                               CV_32F);
-        std::memcpy(dst, m_impl->segBlob.ptr<float>(), SEG_PER_CAM_FLOATS * sizeof(float));
-    }
-
-    if(!m_impl->seg->run())
-    {
-        LOG_WARNING(DETECT_LOG_ID, "seg inference failed");
-        return unavailable();
-    }
-
-    // ----- Per-camera mask → masked RGB → warp ---------------------------
-    // The mask is the sigmoid > 0.5 threshold on the seg logits, equivalent to
-    // a direct logit > 0 test (sigmoid is monotonic) — saves a per-pixel
-    // exp(). copyTo(dst, mask) zeroes non-mask pixels in dst, which is the
-    // same result as RGB x binary without building a 3-channel mask.
-    const float* segOut = m_impl->seg->output(0);
-    for(uint32_t cam = 0; cam < N_CAMS; cam++)
-    {
-        if(!usable[cam]) continue;
-
-        // Wrap the cam-th seg output plane (360x640 FP32 logits) with no copy.
-        cv::Mat logits360(static_cast<int>(SEG_H), static_cast<int>(SEG_W), CV_32FC1,
-                          const_cast<float*>(segOut) + cam * SEG_PLANE_FLOATS);
-
-        cv::Mat mask360u8;
-        cv::compare(logits360, 0.0, mask360u8, cv::CMP_GT);
-        cv::resize(mask360u8, m_impl->maskNative[cam],
-                   cv::Size(static_cast<int>(NATIVE_W), static_cast<int>(NATIVE_H)),
-                   0, 0, cv::INTER_NEAREST);
-
-        // setTo(0) first so previously masked-in pixels from a prior frame
-        // don't leak through when the Mat is reused.
-        m_impl->masked[cam].create(rawFrames[cam].size(), rawFrames[cam].type());
-        m_impl->masked[cam].setTo(cv::Scalar::all(0));
-        rawFrames[cam].copyTo(m_impl->masked[cam], m_impl->maskNative[cam]);
-
-        if(!warpCameraFrame(cam, m_impl->masked[cam], m_impl->warped[cam])
-        || m_impl->warped[cam].empty())
-        {
-            m_impl->warped[cam] = cv::Mat();
-            --contributing;
-        }
-    }
-    if(contributing == 0) return unavailable();
-
-    // ----- Build the 21-channel NCHW input tensor -------------------------
-    // Channels 0..8:   camera[c]'s RGB plane (/255 normalization).
-    // Channels 9..20:  the conditioning block (see COND_MASK_BASE above) —
-    //                  held all-zero while Removing so the AR model runs
-    //                  unconditioned and we can scan the heatmap for any
-    //                  leftover peak.
-    //
-    // Frames arrive in RGB order and the training script matches this
-    // (cv2.imread + cv2.cvtColor(BGR2RGB)), so we pack in src order with no
-    // swap. blobFromImage is SIMD-vectorized; memcpy all three planes at once.
-    float* dartIn = m_impl->dart->input(0);
-    for(uint32_t cam = 0; cam < N_CAMS; cam++)
-    {
-        const cv::Mat& w = m_impl->warped[cam];
-        float* dst = dartIn + 3u * cam * PLANE_FLOATS;
-
-        if(w.empty())
-        {
-            std::memset(dst, 0, 3u * PLANE_FLOATS * sizeof(float));
-            continue;
-        }
-
-        cv::dnn::blobFromImage(w, m_impl->arBlob[cam],
-                               /*scalefactor*/ 1.0 / 255.0,
-                               /*size*/        cv::Size(),
-                               /*mean*/        cv::Scalar(),
-                               /*swapRB*/      false,
-                               /*crop*/        false,
-                               CV_32F);
-        std::memcpy(dst, m_impl->arBlob[cam].ptr<float>(), 3u * PLANE_FLOATS * sizeof(float));
-    }
-
-    float* condBase = dartIn + COND_MASK_BASE * PLANE_FLOATS;
-    std::memset(condBase, 0, COND_CHANNELS * PLANE_FLOATS * sizeof(float));
-
-    // A camera with no frame this cycle, or a dart the segmenter could not
-    // separate, leaves its channel zero — but still occupies its slot. Skipping
-    // the slot instead would renumber every later dart and silently change what
-    // the model is being told.
-    if(m_impl->collection.mode == Impl::Mode::Detecting)
-    {
-        const size_t slots = std::min<size_t>(m_impl->confirmedDarts.size(), MAX_COND_DARTS);
-        for(size_t slot = 0; slot < slots; slot++)
-        {
-            const Impl::ConfirmedDart& d = m_impl->confirmedDarts[slot];
-
-            for(uint32_t cam = 0; cam < N_CAMS; cam++)
-            {
-                if(d.instance[cam].empty()) continue;
-                packMaskPlane(d.instance[cam],
-                              dartIn + (COND_MASK_BASE + cam * MAX_COND_DARTS + slot)
-                                     * PLANE_FLOATS);
-            }
-
-            addGaussianToPlane(dartIn + (COND_TIP_BASE + slot) * PLANE_FLOATS,
-                               d.polar.templateX, d.polar.templateY);
-        }
-    }
-
-    // ----- Inference ------------------------------------------------------
-    // Submit the heavy U-Net first, then prepare and submit the palm stage, so
-    // a backend with independent streams overlaps the two.
-    if(!m_impl->dart->submit())
-    {
-        LOG_WARNING(DETECT_LOG_ID, "dart inference submit failed");
-        return unavailable();
-    }
-
-    const auto hand = m_impl->runPalmStage(rawFrames);
-
-    if(!m_impl->dart->wait())
-    {
-        LOG_WARNING(DETECT_LOG_ID, "dart inference wait failed");
-        return unavailable();
-    }
-
-    const auto peak = findDartHeatmapPeak(m_impl->dart->output(0), HEATMAP_FLOATS);
-    if(!hand || !peak.valid()) return unavailable();
-    m_impl->decodeAndTrack(*hand, peak, out);
-    out.boardClear = isBoardClear();
-    out.status     = m_impl->formatStatus()+m_impl->timing(started);
+    if(!t->encode(rawFrames) || !t->propose(m_impl->soft)) return unavailable();
+    const auto hand=m_impl->runPalmStage(rawFrames);
+    if(!t->locator->wait() || !hand || t->changed()) return unavailable();
+    const auto peak=findDartHeatmapPeak(t->locator->output(1),HEATMAP_FLOATS);
+    if(!peak.valid() || !std::isfinite(t->locator->output(0)[0])) return unavailable();
+    m_impl->decodeAndTrack(*hand,peak,out);
+    if(!t->seeded) return unavailable();
+    out.boardClear=isBoardClear();
+    out.status=m_impl->formatStatus()+m_impl->timing(started);
     return true;
 }
 
@@ -1361,88 +801,9 @@ std::optional<DartDetector::Impl::Hand> DartDetector::Impl::runPalmStage(const s
 // Output decode + streak tracking
 // ----------------------------------------------------------------------------
 
-/**
- * Take each camera's share of the dart just confirmed, and fold it into the
- * running union.
- *
- * The segmenter emits one binary mask of every dart present, so a single
- * dart's pixels are only ever recoverable as a difference of successive
- * cumulative masks:
- *
- *     instance_j = M_j  &  ~M_(j-1)
- *
- * with M_j captured the instant dart j was counted. That is exactly the
- * derivation DartModelTraining's build_conditioning reproduces when it makes
- * the training labels, so the model has seen this and its artefacts: a thin rim
- * around a dart that has not moved (the board drifts between captures) and a
- * hole where a later dart passes behind an earlier one. Neither is worth
- * cleaning up — the model was trained with them.
- *
- * Called only on the cycle a dart is confirmed, which is why the warp lives
- * here rather than in the per-cycle path: it is three 720x720 remaps, and at
- * most three darts a turn need them.
- */
-/**
- * Forget every counted dart, including the pixels they claimed.
- *
- * The union is the running M_(j-1); leaving it behind would have the first dart
- * of the next turn subtract against the last turn's board and come back empty.
- */
-void DartDetector::Impl::clearConditioning()
-{
-    confirmedDarts.clear();
-    for(uint32_t cam = 0; cam < N_CAMS; cam++) condUnion[cam].release();
-}
-
-
-void DartDetector::Impl::captureInstanceMasks(ConfirmedDart& dart)
-{
-    cv::Mat notPrev;
-    cv::Mat claim;      // what this dart takes out of the mask before differencing
-
-    for(uint32_t cam = 0; cam < N_CAMS; cam++)
-    {
-        // maskNative is this cycle's thresholded seg output, still live from
-        // the masking step in run(). No frame, no calibration, no mask — the
-        // slot stays empty and contributes a zeroed channel.
-        if(maskNative[cam].empty()) continue;
-        if(!warpCameraMask(cam, maskNative[cam], maskWarped[cam])
-        || maskWarped[cam].empty())
-        {
-            continue;
-        }
-
-        if(config.stillFrameConditioning)
-        {
-            // The tip is in canonical coordinates and so is the warped mask, so
-            // the same point locates the dart in every camera.
-            if(!componentUnderTip(maskWarped[cam], dart.polar.templateX,
-                                  dart.polar.templateY, claim))
-            {
-                continue;
-            }
-        }
-        else
-        {
-            claim = maskWarped[cam];
-        }
-
-        if(condUnion[cam].empty())
-        {
-            condUnion[cam] = cv::Mat::zeros(maskWarped[cam].size(), CV_8UC1);
-        }
-
-        cv::bitwise_not(condUnion[cam], notPrev);
-        cv::bitwise_and(claim, notPrev, dart.instance[cam]);
-        cv::bitwise_or(condUnion[cam], claim, condUnion[cam]);
-    }
-}
-
-
 void DartDetector::Impl::decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDetectorResult& out)
 {
-    const float* heatmapLogits = temporal ? temporal->locator->output(1) : dart->output(0);
-    const size_t bestIdx = peak.index;
+    const float* heatmapLogits = temporal->locator->output(1);
     const float bestLogit = peak.logit;
 
     // ----- Publish a sigmoid snapshot for the debug UI -----
@@ -1452,7 +813,7 @@ void DartDetector::Impl::decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDet
         {
             sigmoided[i] = 1.0f / (1.0f + std::exp(-heatmapLogits[i]));
         }
-        if(temporal) temporal->unpad(sigmoided);
+        temporal->unpad(sigmoided);
         std::lock_guard<std::mutex> lock(heatmapMutex);
         latestHeatmap  = std::move(sigmoided);
         latestHeatmapW = OUTPUT_W;
@@ -1460,23 +821,18 @@ void DartDetector::Impl::decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDet
     }
 
     // The temporal locator exposes its learned existence logit separately.
-    const float eventLogit=temporal ? temporal->locator->output(0)[0] : bestLogit;
+    const float eventLogit=temporal->locator->output(0)[0];
     const float bestProb = 1.0f / (1.0f + std::exp(-eventLogit));
     lastHeatmapPeak = bestProb;
     lastPeakLogit = bestLogit;
-    const bool hasDetection = temporal ? eventLogit>=0.f : peak.present();
-
-    // The board-clear check used by Removing needs only the peak threshold
-    // — the catch-ring radius gate is skipped so a leftover
-    // dart anywhere on the heatmap (even just outside the wire) blocks the
-    // cleared signal.
-    const bool anyPeakAboveThreshold = hasDetection;
-    lastPeakAboveThresh = anyPeakAboveThreshold;
+    // A remaining dart anywhere in the padded field blocks the clear signal.
+    const bool hasDetection = dartEventPresent(eventLogit);
+    lastPeakAboveThresh = hasDetection;
 
     // Always publish the heatmap above, but suppress dart tracking from the
     // first hand observation until the removal quiet period has completed.
     const auto now = Clock::now();
-    const auto action = collection.update(hand, anyPeakAboveThreshold, now,
+    const auto action = collection.update(hand, hasDetection, now,
         handEnterMs.load(std::memory_order_relaxed), clearHoldMs.load(std::memory_order_relaxed));
     if(action != DartCollectionState::Action::TrackDarts)
     {
@@ -1492,12 +848,12 @@ void DartDetector::Impl::decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDet
                      handMs, lastPalmScore, lastLandmarkPresence, confirmedDarts.size());
             // Subsequent heatmaps must show ALL remaining darts, not mask
             // the already-scored ones. No new darts are emitted while removing.
-            clearConditioning();
-            if(temporal) temporal->removing();
+            confirmedDarts.clear();
+            temporal->removing();
         }
         else if(action == DartCollectionState::Action::FinishedRemoving)
         {
-            if(temporal && !temporal->refresh()) { temporal->reset(); return; }
+            if(!temporal->refresh()) { temporal->reset(); return; }
             out.collected = true;
             const auto quietMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                 now - *collection.quietSince).count();
@@ -1506,21 +862,12 @@ void DartDetector::Impl::decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDet
         return;
     }
 
-    // ----- Decode the peak -----
-    // Legacy cell centre: the original export has no offset head, matching
-    // heatmap_utils.py:autoregressive_unroll, which takes (r + 0.5, c + 0.5).
-    const uint32_t r = static_cast<uint32_t>(bestIdx / OUTPUT_W);
-    const uint32_t c = static_cast<uint32_t>(bestIdx % OUTPUT_W);
-    const float    peakR = static_cast<float>(r) + 0.5f;
-    const float    peakC = static_cast<float>(c) + 0.5f;
-
     // ----- Convert heatmap-cell coords → polar (angle, normRadius) -----
     PolarDart detected{};
     bool      produced = false;
     if(hasDetection)
     {
-        auto point=temporal ? temporal->refine(peak)
-                            : cv::Point2f(peakC*HEATMAP_TO_TEMPLATE,peakR*HEATMAP_TO_TEMPLATE);
+        const auto point = temporal->refine(peak);
         const float tx=point.x, ty=point.y;
         const float dx = tx - TEMPLATE_CENTER;
         const float dy = ty - TEMPLATE_CENTER;
@@ -1529,14 +876,11 @@ void DartDetector::Impl::decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDet
 
         // The temporal event head covers the full padded field, including
         // retained misses. Dropping an accepted miss also corrupts later history.
-        if(temporal || dist <= MAX_DETECT_RADIUS * DartBoardGeometry::Template::SCALE_PX)
-        {
-            detected.angle            = static_cast<float>(std::atan2(dy, dx) * 180.0 / M_PI);
-            detected.normalizedRadius = normR;
-            detected.templateX        = tx;
-            detected.templateY        = ty;
-            produced = true;
-        }
+        detected.angle            = static_cast<float>(std::atan2(dy, dx) * 180.0 / M_PI);
+        detected.normalizedRadius = normR;
+        detected.templateX        = tx;
+        detected.templateY        = ty;
+        produced = true;
     }
 
     // ----- Streak tracker — one detection per cycle simplifies matching -----
@@ -1590,7 +934,7 @@ void DartDetector::Impl::decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDet
             cd.streak    = 1;
             cd.emitted   = false;
             cd.firstSeen = now;
-            if(temporal && confirmFrames.load()==1 && confirmHoldMs.load()==0)
+            if(confirmFrames.load()==1 && confirmHoldMs.load()==0)
             {
                 cd.emitted=true;
                 emitted=detected;
@@ -1612,25 +956,17 @@ void DartDetector::Impl::decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDet
 
     if(emittedThisCycle)
     {
-        // A dart was confirmed — add to the conditioning set so the next
-        // inference sees its pixels and hunts for the next dart.
-        ConfirmedDart cd;
-        cd.polar = emitted;
-        if(temporal)
+        if(!temporal->accept(emitted.templateX,emitted.templateY,soft))
         {
-            if(!temporal->accept(emitted.templateX,emitted.templateY,soft))
-            {
-                temporal->reset();
-                clearConditioning();
-                collection={};
-                candidates.clear();
-                return;
-            }
-            // A subsequent dart may occupy exactly the same position.
+            temporal->reset();
+            confirmedDarts.clear();
+            collection={};
             candidates.clear();
+            return;
         }
-        else captureInstanceMasks(cd);
-        confirmedDarts.push_back(std::move(cd));
+        // A subsequent dart may occupy exactly the same position.
+        candidates.clear();
+        confirmedDarts.push_back(emitted);
         collection.confirmDart();
         out.newDarts.push_back({emitted.angle, emitted.normalizedRadius});
     }

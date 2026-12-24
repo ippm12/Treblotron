@@ -4,16 +4,17 @@
 #include <cstddef>
 #include <limits>
 
-// regnetx_fast/manifest.json: max(logit(0.55), -exist_bias / exist_scale).
-// The existence head was removed from the ONNX; this preserves its decisions.
-inline constexpr float DART_PEAK_LOGIT_THRESHOLD = 0.2006706954621514f;
+// The temporal locator reports event confidence separately from spatial logits.
+inline bool dartEventPresent(float logit)
+{
+    return std::isfinite(logit) && logit >= 0.f;
+}
 
 struct DartHeatmapPeak
 {
     size_t index = 0;
     float logit = -std::numeric_limits<float>::infinity();
     bool valid() const { return std::isfinite(logit); }
-    bool present() const { return valid() && logit >= DART_PEAK_LOGIT_THRESHOLD; }
 };
 
 inline DartHeatmapPeak findDartHeatmapPeak(const float* logits, size_t count)

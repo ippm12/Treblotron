@@ -4,11 +4,10 @@
  * The shared dart-detection pipeline. Takes raw camera frames in, produces
  * confirmed dart positions out. Owns everything between those two points:
  *
- * Temporal segmenter (default on DirectML and TensorRT): cache the accepted
+ * Temporal segmenter: cache the accepted
  * RGB board, compare three new views with that reference, project their soft
  * masks onto the padded board, then refine and confirm one event. A debounced
  * hand pickup switches back to the original empty board until removal completes.
- * TREBLOTRON_DETECTOR=legacy selects the original all-dart models.
  *
  * This is deliberately free of any camera, window, or game dependency: the
  * game application drives it from local cameras (LocalVisionSource) and the
@@ -51,27 +50,6 @@ struct DartDetectorConfig
      * only for offline replay, where there is no live hand to detect.
      */
     bool enableHandFilter = true;
-
-    /**
-     * Take a confirmed dart's conditioning mask from the blob under its tip
-     * rather than from what changed since the previous dart was confirmed.
-     *
-     * For replaying still images, and wrong anywhere else.
-     *
-     * Live, a dart's own pixels are recovered by differencing the segmenter
-     * across time: when dart 2 is counted, everything the mask gained since
-     * dart 1 was counted is dart 2. A still frame has no "since" — every dart
-     * is present in the very first mask — so the first dart would claim all
-     * three, the model would correctly report nothing left, and a three-dart
-     * capture would replay as one. Picking the connected component under the
-     * tip instead recovers a single dart from a single frame, which is what
-     * DartModelTraining's own offline analysis does for the same reason.
-     *
-     * It cannot separate two darts whose silhouettes touch — that needs the
-     * k-lines fit in dart_instances.split_view, or a human — so the second of
-     * a touching pair gets an empty channel.
-     */
-    bool stillFrameConditioning = false;
 
     /**
      * Starting values for the thresholds. Only read during build() — from then
@@ -121,20 +99,13 @@ class DartDetector
         /**
          * Run one full inference cycle.
          *
-         * `rawFrames` are native-resolution (1280x720) RGB8; an empty Mat means
-         * a missing view. Only legacy inference can zero a missing slot.
-         *
-         * Legacy only. `segPlanes` is an optional fast path: when a caller already produced
-         * the (3, 360, 640) NCHW float seg input for a camera — the local
-         * pipeline does this on the capture threads, in parallel — pass it here
-         * to skip the resize+normalize. Pass nullptr for any camera (or for the
-         * whole array) to have the detector compute it inline.
+         * Supply three calibrated, native-resolution (1280x720) RGB8 frames.
+         * The first steady triplet initializes the empty-board reference.
          *
          * Returns false only on a hard inference failure; "no dart this cycle"
          * is a successful call with an empty result.
          */
         bool run(const std::array<cv::Mat, EXPECTED_CAMERA_COUNT>& rawFrames,
-                 const float* const segPlanes[EXPECTED_CAMERA_COUNT],
                  DartDetectorResult& out);
 
         /**
@@ -170,7 +141,6 @@ class DartDetector
 
         /** Latched state on the inference thread, including across resumed sessions. */
         bool isBoardClear() const;
-        bool usesTemporalModel() const;
         // Drop in-flight observations after a gap, retaining accepted history.
         void interruptStream();
 
@@ -184,13 +154,6 @@ class DartDetector
         // Called on the inference thread immediately after a successful run.
         bool makePreview(const std::array<cv::Mat, EXPECTED_CAMERA_COUNT>& rawFrames,
                          uint32_t sequence, uint8_t firstCamera, DartPreview& out) const;
-
-        /**
-         * The masked, warped 720x720 RGB frame for a camera from the last
-         * legacy run(). Temporal debug uses makePreview() directly.
-         * Empty when that camera contributed nothing or the model is temporal.
-         */
-        const cv::Mat& warpedFrame(uint32_t camIndex) const;
 
         /** Release all models and buffers. Safe to call without build(). */
         void shutdown();

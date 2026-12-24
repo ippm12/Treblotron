@@ -9,9 +9,6 @@
  * Compiled only when TREBLOTRON_INFER_BACKEND=cpu. There is no compile/cache
  * step here, so ModelSpec::cachePath and ::prebuiltPaths are
  * ignored; loading is just readNetFromONNX plus a shape validation pass.
- *
- * Measured on a Ryzen 7 9800X3D (16 threads): ~145 ms for multicam_unet_ar,
- * ~115 ms for dart_seg_unet, ~15 ms for BlazePalm, ~10 ms for hand_landmark.
  */
 
 #include "detect/inference_backend.hpp"

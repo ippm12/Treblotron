@@ -17,9 +17,6 @@
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
 #include <opencv2/imgcodecs.hpp>
-#ifdef TREBLOTRON_HAVE_LOCAL_INFERENCE
-#include <opencv2/dnn.hpp>
-#endif
 
 #include <atomic>
 #include <chrono>
@@ -94,12 +91,6 @@ struct CameraSlot
     // driver/backend combinations) this stays false and the slot silently
     // behaves exactly as it did before.
     std::atomic<bool> passthroughActive{false};
-#endif
-#ifdef TREBLOTRON_HAVE_LOCAL_INFERENCE
-    // Pre-prepped seg-engine input plane for this camera — 1×(3*360*640) CV_32F.
-    // Produced on the capture thread (resize + blobFromImage) so the inference
-    // thread doesn't have to. Empty until the first frame is ready.
-    cv::Mat          latestSegPlane;
 #endif
     /**
      * Bumped on every publish. Lets a consumer tell a genuinely new frame from
@@ -348,20 +339,6 @@ static void captureLoop(CameraSlot* slot)
 #ifndef TREBLOTRON_HAVE_LOCAL_INFERENCE
     cv::Mat warped;
 #endif
-#ifdef TREBLOTRON_HAVE_LOCAL_INFERENCE
-    // Reused scratch for the seg-input pipeline. resizedSeg is 360x640 RGB8;
-    // segPlane is the 1×(3*360*640) CV_32F NCHW blob blobFromImage writes.
-    // The temporal encoder consumes raw RGB. Avoid resizing and copying a
-    // second, unused 640x360 tensor on every exposure.
-#ifdef TREBLOTRON_INFER_CPU
-    const bool legacySeg=true;
-#else
-    const char* selected=std::getenv("TREBLOTRON_DETECTOR");
-    const bool legacySeg=selected && std::strcmp(selected,"legacy")==0;
-#endif
-    cv::Mat resizedSeg;
-    cv::Mat segPlane;
-#endif
 
     while(slot->running.load(std::memory_order_relaxed))
     {
@@ -455,26 +432,6 @@ static void captureLoop(CameraSlot* slot)
             }
 #endif
 
-#ifdef TREBLOTRON_HAVE_LOCAL_INFERENCE
-            // Pre-prep this camera's seg-engine input plane while the other
-            // capture threads do the same for theirs. Cheap-by-comparison
-            // resize, then blobFromImage produces tightly-packed NCHW float32
-            // (1, 3, 360, 640) with SIMD-vectorized internals — vastly faster
-            // than the per-pixel scalar loop the inference thread used to run
-            // for all 3 cameras serially.
-            if(legacySeg)
-            {
-                VISION_PROFILE_SCOPE(slot->timings, "segPlane");
-                cv::resize(rgb, resizedSeg, cv::Size(640, 360), 0, 0, cv::INTER_LINEAR);
-                cv::dnn::blobFromImage(resizedSeg, segPlane,
-                                       /*scalefactor*/ 1.0 / 255.0,
-                                       /*size*/        cv::Size(),
-                                       /*mean*/        cv::Scalar(),
-                                       /*swapRB*/      false,
-                                       /*crop*/        false,
-                                       CV_32F);
-            }
-#endif
 
             // Publish via clone so any reader holding a shallow copy of the
             // previous frame keeps their buffer intact (copy-on-write double buffer).
@@ -491,12 +448,6 @@ static void captureLoop(CameraSlot* slot)
                     slot->latestWarped = warped.clone();
                     slot->warpedSeq.fetch_add(1, std::memory_order_release);
                 }
-#endif
-#ifdef TREBLOTRON_HAVE_LOCAL_INFERENCE
-                // segPlane is exclusive-owned by this thread; clone before
-                // publishing so the next iteration's blobFromImage doesn't
-                // race a reader that's still mid-memcpy.
-                if(legacySeg) slot->latestSegPlane = segPlane.clone();
 #endif
                 slot->frameSeq.fetch_add(1, std::memory_order_release);
             }
@@ -588,7 +539,7 @@ void alignment::setSetupFailed(bool failed) { f_setupFailed.store(failed); }
 bool alignment::scoringReady()
 {
     if(cameraSetupPending()) return false;
-    // Legacy rigs can intentionally use fewer than three calibrated cameras.
+    // Both manual and automatic transforms must cover the full triplet.
     const auto transforms=captureCameraTransforms();
     unsigned live=0;
     const auto now=training::nowNs();
@@ -596,7 +547,7 @@ bool alignment::scoringReady()
         if((transforms[i].automatic || transforms[i].calibrated) &&
            getCameraFrameSequence(i)>0 && now-cameraAt(i).receivedNs.load()<1'500'000'000)
             ++live;
-    return transforms[0].automatic ? live==3 : live>0;
+    return live==EXPECTED_CAMERA_COUNT;
 }
 
 bool alignment::snapshot(Images& raw, Ids& ids)
@@ -1006,36 +957,14 @@ bool getCameraWarpedFrame(uint32_t index, CameraFrame& outFrame)
 
 
 #ifdef TREBLOTRON_HAVE_LOCAL_INFERENCE
-bool getInferenceCameraFrame(uint32_t index, cv::Mat& rgb, cv::Mat& segPlane, uint64_t& sequence)
+bool getInferenceCameraFrame(uint32_t index, cv::Mat& rgb, uint64_t& sequence)
 {
     if(index >= f_cameraCount.load(std::memory_order_acquire)) return false;
     CameraSlot& slot = cameraAt(index);
     std::lock_guard<std::mutex> lock(slot.frameMutex);
-    // Both buffers are immutable, reference-counted snapshots of one exposure.
     rgb = slot.latestRaw;
-    segPlane = slot.latestSegPlane;
     sequence = slot.frameSeq.load(std::memory_order_relaxed);
     return !rgb.empty();
-}
-
-void publishCameraWarpedFrame(uint32_t index,
-                              const uint8_t* pixels,
-                              int width, int height, int stride)
-{
-    if(!pixels || width <= 0 || height <= 0 || stride <= 0) return;
-    if(index >= f_cameraCount.load(std::memory_order_acquire)) return;
-
-    CameraSlot& slot = cameraAt(index);
-
-    // Build a Mat that owns its pixel buffer (clone of an external view) so
-    // readers don't race a caller that reuses its source memory next frame.
-    cv::Mat view(height, width, CV_8UC3,
-                 const_cast<uint8_t*>(pixels), static_cast<size_t>(stride));
-    cv::Mat owned = view.clone();
-
-    std::lock_guard<std::mutex> lock(slot.frameMutex);
-    slot.latestWarped = std::move(owned);
-    slot.warpedSeq.fetch_add(1, std::memory_order_release);
 }
 #endif
 

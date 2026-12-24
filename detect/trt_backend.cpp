@@ -528,7 +528,7 @@ namespace
                     }
                     LOG_ERROR(DETECT_LOG_ID,
                         "No compatible verified engine for {}. In its bundle directory run "
-                        "python3 engines.py build (legacy also requires python3 engines.py verify). "
+                        "python3 engines.py verify for existing plans or python3 engines.py build for new plans. "
                         "Startup does not compile dart models.", spec.onnxPath);
                     return nullptr;
                 }

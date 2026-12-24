@@ -376,8 +376,7 @@ if(TREBLOTRON_BUILD_APP)
     target_compile_definitions(${PRJ_NAME} PRIVATE TREBLOTRON_USE_${_vision_source_upper})
 
     if(TREBLOTRON_VISION_SOURCE STREQUAL "local")
-        # The capture threads pre-compute seg input and the detector publishes
-        # its own warped frames — see camera_api.cpp.
+        # Local inference consumes synchronized native RGB exposures.
         target_compile_definitions(${PRJ_NAME} PRIVATE TREBLOTRON_HAVE_LOCAL_INFERENCE)
     endif()
 
@@ -607,14 +606,6 @@ endif()
 
 if(_treblotron_needs_backend)
     set(_treblotron_onnx_assets
-        detect/models/regnetx_fast/multicam_unet_ar_heatmap_only.onnx
-        # Declares which conditioning layout the ONNX beside it expects. Staged
-        # like a model because the detector refuses to load without it — an
-        # export whose channel layout disagrees with this code has to fail
-        # loudly, not quietly score the wrong thing.
-        detect/models/regnetx_fast/multicam_unet_ar_heatmap_only.cond.json
-        detect/models/regnetx_fast/dart_seg_unet.onnx
-        detect/models/regnetx_fast/manifest.json
         detect/models/temporal_v1/export.json
         detect/models/temporal_v1/origin.json
         detect/models/temporal_v1/encoder.fp32.onnx
@@ -634,22 +625,12 @@ if(_treblotron_needs_backend)
         list(APPEND _treblotron_onnx_assets
             detect/models/temporal_v1/engines.py
             detect/models/temporal_v1/reference.npz
-            detect/models/regnetx_fast/engines.py
-            detect/models/regnetx_fast/prepare_onnx.py
-            detect/models/regnetx_fast/requirements-export.txt
-            detect/models/regnetx_fast/README.md
-            detect/models/regnetx_fast/calibration/ar.npz
-            detect/models/regnetx_fast/calibration/seg.npz
-            detect/models/regnetx_fast/reference/ar.npz
-            detect/models/regnetx_fast/reference/seg.npz
-            detect/models/regnetx_fast/reference/seg-fallback.npz
-            detect/models/regnetx_fast/fallback/dart_seg_unet_mobilenet_qat.onnx)
+            # Shared CUDA, TensorRT build and verification receipt helpers.
+            detect/models/trt_helpers.py)
         file(GLOB _treblotron_verified_plans CONFIGURE_DEPENDS
             RELATIVE "${PROJECT_SOURCE_DIR}"
             "${PROJECT_SOURCE_DIR}/detect/models/temporal_v1/engines/*.plan"
-            "${PROJECT_SOURCE_DIR}/detect/models/temporal_v1/engines/*.verified"
-            "${PROJECT_SOURCE_DIR}/detect/models/regnetx_fast/engines/*.plan"
-            "${PROJECT_SOURCE_DIR}/detect/models/regnetx_fast/engines/*.verified")
+            "${PROJECT_SOURCE_DIR}/detect/models/temporal_v1/engines/*.verified")
         list(APPEND _treblotron_onnx_assets ${_treblotron_verified_plans})
     endif()
 

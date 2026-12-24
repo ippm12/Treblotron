@@ -242,21 +242,8 @@ bool getCameraCompressedFrame(uint32_t index, std::vector<uint8_t>& out, uint64_
 #endif
 
 #ifdef TREBLOTRON_HAVE_LOCAL_INFERENCE
-// Raw image, prepared segmenter input and sequence from the same exposure.
-// The caller's cv::Mat references keep both buffers alive across acquisitions.
-bool getInferenceCameraFrame(uint32_t index, cv::Mat& rgb, cv::Mat& segPlane, uint64_t& sequence);
-
-/**
- * Publish a warped frame produced *outside* the camera capture thread (the TRT
- * pipeline warps the seg-masked frame on the inference thread, then hands it
- * back here so vision_debug can keep showing a per-camera preview without
- * paying for a second warp). The pixel buffer is copied into the slot under
- * the slot lock; subsequent getCameraWarpedFrame() calls return it. Pixel
- * format is RGB24 packed (3 bytes/pixel, row-major, `stride` bytes per row).
- */
-void publishCameraWarpedFrame(uint32_t index,
-                              const uint8_t* pixels,
-                              int width, int height, int stride);
+// The raw image and sequence refer to the same exposure.
+bool getInferenceCameraFrame(uint32_t index, cv::Mat& rgb, uint64_t& sequence);
 #endif
 
 /**

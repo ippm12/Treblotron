@@ -5,6 +5,24 @@ import sys
 from pathlib import Path
 import torch
 
+def fold_locator_shapes(bundle):
+    """OpenCV DNN rejects the empty shape slice produced by torch.flatten."""
+    import hashlib
+    import onnxruntime as ort
+    import tempfile
+    model=bundle/'locator.fp32.onnx'
+    manifest=bundle/'export.json'
+    meta=json.loads(manifest.read_bytes())
+    with tempfile.TemporaryDirectory(dir=bundle) as tmp:
+        folded=Path(tmp)/model.name
+        options=ort.SessionOptions()
+        options.graph_optimization_level=ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+        options.optimized_model_filepath=str(folded)
+        ort.InferenceSession(str(model),options,providers=['CPUExecutionProvider'])
+        folded.replace(model)
+    meta['locator']['files'][model.name]=hashlib.sha256(model.read_bytes()).hexdigest()
+    manifest.write_text(json.dumps(meta,indent=2))
+
 def load(run):
     sys.path.insert(0,str(run.parents[1]))
     from regnet.corpus import Visit,sha,json_sha
@@ -37,4 +55,5 @@ if __name__=='__main__':
     net,group,trained=load(args.run.resolve())
     from regnet.precision import export
     report=export(net,group('train'),args.out,limit=56)
+    fold_locator_shapes(args.out)
     (args.out/'origin.json').write_text(json.dumps(dict(run=args.run.name,models=trained['models']),indent=2))

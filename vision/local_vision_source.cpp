@@ -19,13 +19,6 @@
 #include <exception>
 
 
-namespace
-{
-    /** Idle backoff when no camera has a usable frame yet. */
-    constexpr int IDLE_SLEEP_MS = 50;
-}
-
-
 LocalVisionSource::LocalVisionSource() = default;
 
 
@@ -145,7 +138,6 @@ void LocalVisionSource::buildThreadMain()
 
 void LocalVisionSource::inferenceLoop()
 {
-    CameraImages segStorage;
     std::array<cv::Mat,     EXPECTED_CAMERA_COUNT> rawMats;
     std::array<uint64_t, EXPECTED_CAMERA_COUNT> lastSequences{};
     DartDetectorResult result;
@@ -154,11 +146,8 @@ void LocalVisionSource::inferenceLoop()
     auto settings = getVisionSettings();
     bool trainingMode = false;
     auto calibration = calibrationGeneration();
-    const bool temporal=m_detector.usesTemporalModel();
     auto lastComplete=std::chrono::steady_clock::now();
     bool stale=false;
-
-    const float* segPlanes[EXPECTED_CAMERA_COUNT] = {};
 
     while(m_running.load(std::memory_order_acquire))
     {
@@ -188,30 +177,15 @@ void LocalVisionSource::inferenceLoop()
         // threads. The detector runs segmentation on the raw image and warps
         // the masked output itself.
         const uint32_t camCount = getCameraCount();
-        bool haveCalibratedFrame = false;
-        bool fresh = false;
         auto sequences = lastSequences;
         for(uint32_t i = 0; i < EXPECTED_CAMERA_COUNT; i++)
         {
             rawMats[i] = cv::Mat();
-            segPlanes[i] = nullptr;
-            if(i >= camCount)              continue;
+            if(i >= camCount || (!manual && !isCameraCalibrated(i))) continue;
             uint64_t frameSequence = 0;
-            if(!getInferenceCameraFrame(i, rawMats[i], segStorage[i], frameSequence)) continue;
-            segPlanes[i] = segStorage[i].empty() ? nullptr : segStorage[i].ptr<float>();
-            if(manual || temporal)
-            {
-                if(!manual && !isCameraCalibrated(i)) continue;
-                sequences[i] = frameSequence;
-                continue;
-            }
-            if(!isCameraCalibrated(i)) continue;
-            haveCalibratedFrame = true;
-            if(frameSequence != lastSequences[i]) fresh = true;
-            lastSequences[i] = frameSequence;
+            if(getInferenceCameraFrame(i, rawMats[i], frameSequence)) sequences[i] = frameSequence;
         }
 
-        if(manual || temporal)
         {
             // Palm inference rotates through the views. Never confirm a
             // cached exposure again just because another camera advanced.
@@ -220,7 +194,7 @@ void LocalVisionSource::inferenceLoop()
                 if(sequences[i] == lastSequences[i]) allFresh = false;
             if(!allFresh)
             {
-                if(temporal && !manual && !stale &&
+                if(!manual && !stale &&
                    std::chrono::steady_clock::now()-lastComplete>std::chrono::seconds(1))
                 {
                     stale=true;
@@ -239,17 +213,10 @@ void LocalVisionSource::inferenceLoop()
                 if(m_detector.observePickup(rawMats)) m_detections.publish({}, true);
                 continue;
             }
-            fresh=true;
-        }
-        if(!fresh)
-        {
-            // Feeding the same exposures back into debounce would count them twice.
-            std::this_thread::sleep_for(std::chrono::milliseconds(haveCalibratedFrame ? 2 : IDLE_SLEEP_MS));
-            continue;
         }
 
         const bool wantPreview = previewEnabled();
-        const bool ran = m_detector.run(rawMats, segPlanes, result);
+        const bool ran = m_detector.run(rawMats, result);
         if(revision!=calibrationGeneration()) continue;
         if(!ran)
         {
@@ -291,17 +258,6 @@ void LocalVisionSource::inferenceLoop()
         {
             std::lock_guard<std::mutex> lock(m_statusMutex);
             m_detectionStatus = result.status;
-        }
-
-        // Hand the warped masked frames back to the camera system so
-        // vision_debug (which calls getCameraWarpedFrame) gets a usable
-        // preview without anyone paying for a second warp.
-        for(uint32_t i = 0; i < EXPECTED_CAMERA_COUNT; i++)
-        {
-            const cv::Mat& w = m_detector.warpedFrame(i);
-            if(w.empty()) continue;
-            publishCameraWarpedFrame(i, w.ptr(), w.cols, w.rows,
-                                     static_cast<int>(w.step[0]));
         }
 
         recordPreviewUpdate(true, true);
