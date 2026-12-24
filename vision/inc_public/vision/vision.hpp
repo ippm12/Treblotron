@@ -64,6 +64,9 @@ std::shared_ptr<const DartPreview> getVisionPreview(std::chrono::steady_clock::t
 /** Clear all tracked darts and reset the vision source's board state. */
 void resetVisionDarts();
 
+/** A bounce-out consumes a throw without a new physical dart on the board. */
+void recordVisionMiss();
+
 /**
  * Copy the latest dart-detection heatmap out of the active vision source.
  * Returns false when the source doesn't produce a heatmap (e.g. the sim) or

@@ -91,6 +91,7 @@ class VisionSource
 
         /** Clear all tracked darts and reset the board state. */
         virtual void resetDarts() = 0;
+        virtual void recordMiss() {}
 
         /**
          * Copy the latest inference heatmap (row-major, values in [0, 1]) out
@@ -206,6 +207,8 @@ class VisionSource
 class CameraVisionSource : public VisionSource
 {
 public:
+    void recordMiss() final { ++m_pendingMisses; }
+
     void tick(float) final
     {
         const auto frame = m_detections.take();
@@ -218,6 +221,7 @@ public:
     }
 
 protected:
+    std::atomic<unsigned> m_pendingMisses{0};
     DetectionQueue m_detections;
 };
 

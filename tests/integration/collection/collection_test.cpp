@@ -1,6 +1,8 @@
 #include "cricket.hpp"
 #include "dartfleet.hpp"
 #include "x01.hpp"
+#include "game_lib/game_manager.hpp"
+#include "frame/render_queue.hpp"
 #include "players/players.hpp"
 #include <SDL3/SDL.h>
 #include <cassert>
@@ -65,9 +67,44 @@ static void testX01()
     game.shutdown();
 }
 
-static void testDartfleet()
+static void testMissScoring()
 {
-    DartfleetGame game(false, FleetSize::Small, FleetSize::Small, VolleySize::Three);
+    X01Game x01(X01Variant::V301, X01InOutRule::Double, X01InOutRule::Double);
+    assert(x01.init(INVALID_FRAME_ID) == STATUS_OK);
+    x01.onMissedThrow();
+    assert(!x01.m_playerStarted[0] && x01.m_hitPositions.empty());
+    hit(x01, 20, .98f);
+    hit(x01, 20, 1.01f);
+    x01.onMissedThrow(); // No fourth throw, even when called directly.
+    assert(x01.awaitingCollection() && x01.m_playerScores[0]==261);
+    assert((x01.m_turnScoreProgression == std::vector<uint16_t>{301,261,261}));
+    x01.onDartsCollected();
+    assert(x01.m_playerTotalDarts[0]==3 && x01.m_playerTotalPoints[0]==40);
+    assert(x01.getBarInfo().playerName=="Two" && x01.getBarInfo().throwsRemaining==3);
+    x01.shutdown();
+
+    for(auto scoring : {CricketScoring::Standard,CricketScoring::CutThroat,CricketScoring::NoScore})
+    {
+        CricketGame game(scoring);
+        assert(game.init(INVALID_FRAME_ID)==STATUS_OK);
+        hit(game,20,.60f);
+        game.onMissedThrow();
+        hit(game,20,1.01f);
+        game.onMissedThrow();
+        assert(game.awaitingCollection() && game.m_hitPositions.size()==2);
+        assert(game.m_players[0].marks[0]==3);
+        for(int t=1;t<CRICKET_NUM_TARGETS;++t) assert(game.m_players[0].marks[t]==0);
+        for(const auto& p : game.m_players) assert(p.score==0);
+        game.onDartsCollected();
+        assert(game.getBarInfo().playerName=="Two" && game.getBarInfo().throwsRemaining==3);
+        game.shutdown();
+    }
+    std::cout << "PASS X01 double-in, scoring and averages, all three Cricket scoring modes\n";
+}
+
+static void testDartfleet(VolleySize volley, int budget)
+{
+    DartfleetGame game(false, FleetSize::Small, FleetSize::Small, volley);
     assert(game.init(INVALID_FRAME_ID) == STATUS_OK);
     for(int team = 0; team < 2; ++team)
     {
@@ -78,16 +115,61 @@ static void testDartfleet()
     }
     for(int frame = 0; frame < 180; ++frame) game.update(1.0f / 60); // First-team reveal.
     const auto attacker = game.getBarInfo().playerName;
-    assert(!attacker.empty() && game.getBarInfo().throwsRemaining == 3);
-    for(int i = 0; i < 3; ++i) hit(game, 20, 1.2f);
+    assert(!attacker.empty() && game.getBarInfo().throwsRemaining == budget);
+    const auto& defender = game.m_teams[1-game.m_attackingTeam];
+    game.onMissedThrow();
+    assert(game.getBarInfo().throwsRemaining == budget-1 && defender.misses.empty());
+    for(int i = 1; i < budget; ++i) hit(game, 20, 1.01f);
+    assert(int(defender.misses.size())==budget-1);
+    for(const auto& ship : defender.ships)
+        for(const auto& cell : ship.cells) assert(!cell.hit);
     assert(game.awaitingCollection());
     for(int i = 0; i < 120; ++i) game.update(1.0f / 60);
     assert(game.getBarInfo().playerName == attacker);
     game.onDartsCollected();
-    assert(game.getBarInfo().playerName != attacker && game.getBarInfo().throwsRemaining == 3);
+    assert(game.getBarInfo().playerName != attacker && game.getBarInfo().throwsRemaining == budget);
     game.onDartsCollected();
-    assert(game.getBarInfo().playerName == attacker && game.getBarInfo().throwsRemaining == 3);
+    assert(game.getBarInfo().playerName == attacker && game.getBarInfo().throwsRemaining == budget);
     game.shutdown();
+}
+
+static void testMissControls()
+{
+    assert(initializeGameManager() == STATUS_OK);
+    auto game = std::make_shared<X01Game>();
+    assert(loadGame(game) == STATUS_OK);
+    tickGameManager();
+    auto* renderer = getFrameRenderer(game->getFrameId());
+    const auto windowId = SDL_GetWindowID(SDL_GetRenderWindow(renderer));
+    SDL_Event key{};
+    key.type = SDL_EVENT_KEY_DOWN;
+    key.key.windowID = windowId;
+    key.key.key = SDLK_M;
+    assert(SDL_PushEvent(&key));
+    key.key.repeat = true;
+    assert(SDL_PushEvent(&key));
+    key.type = SDL_EVENT_KEY_UP;
+    key.key.repeat = false;
+    assert(SDL_PushEvent(&key) && pollFrames());
+    assert(game->getBarInfo().throwsRemaining == 2);
+    SDL_Event pad{};
+    pad.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    pad.gbutton.button = SDL_GAMEPAD_BUTTON_WEST;
+    assert(SDL_PushEvent(&pad) && pollFrames());
+    assert(game->getBarInfo().throwsRemaining == 1);
+    SDL_Event click{};
+    click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    click.button.button = SDL_BUTTON_LEFT;
+    click.button.windowID = windowId;
+    assert(SDL_RenderCoordinatesToWindow(renderer, 1450, 895, &click.button.x, &click.button.y));
+    assert(SDL_PushEvent(&click) && pollFrames());
+    assert(game->awaitingCollection() && !game->canMarkMiss());
+    assert(SDL_PushEvent(&pad) && pollFrames());
+    assert(game->awaitingCollection());
+    game->onDartsCollected();
+    assert(game->getBarInfo().throwsRemaining == 3 && game->canMarkMiss());
+    shutdownGameManager();
+    std::cout << "PASS mark miss: M, key repeat, controller X, click and collection\n";
 }
 
 int main()
@@ -97,7 +179,12 @@ int main()
     for(const char* name : {"One", "Two"}) assert(createPlayer(name) != INVALID_PLAYER_ID);
     testCricket();
     testX01();
-    testDartfleet();
+    testMissScoring();
+    testDartfleet(VolleySize::One,1);
+    testDartfleet(VolleySize::Two,2);
+    testDartfleet(VolleySize::Three,3);
+    testDartfleet(VolleySize::Salvo,3);
+    testMissControls();
     shutdownPlayersModule();
     shutdownFrameModule();
     std::cout << "PASS Cricket closing and win, X01 bust and checkout, Dartfleet volleys\n";

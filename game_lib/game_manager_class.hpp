@@ -60,6 +60,8 @@ class GameManager
     private:
         /** Enqueue the status bar elements for the current frame. */
         void enqueueBar(const GameBarInfo& info);
+        bool markMiss();
+        bool m_missHeld = false;
 
         /** Render the pause menu overlay. */
         void renderPauseMenu();

@@ -22,6 +22,9 @@ void test_team_play()
         setupTeams(TeamMode::AlternateShot);
         assert(g.m_players.size()==2 && g.activeMember()==0);
         const auto shared=g.m_players[0].ballBody;
+        g.onMissedThrow();
+        assert(g.m_players[0].strokes[0]==1 && g.m_throwsRemainingInTurn==2);
+        assert(near(getBodySpeedPx(*g.m_world,shared),0));
         g.onDartsCollected(); assert(g.m_currentPlayer==1 && g.activeMember()==3);
         g.onDartsCollected(); assert(g.m_currentPlayer==0 && g.activeMember()==1);
         assert(g.m_players[0].ballBody.index1==shared.index1);
@@ -42,6 +45,9 @@ void test_team_play()
         setupTeams(TeamMode::Scramble);
         for(int attempt=0;attempt<3;++attempt) {
             assert(g.activeMember()==attempt);
+            assert(near(position(g).x,course.holes[0].startPos.x));
+            g.onMissedThrow();
+            assert(g.m_players[0].strokes[0]==1 && g.m_throwsRemainingInTurn==2);
             assert(near(position(g).x,course.holes[0].startPos.x));
             place(g,{500.0f+100*attempt,700});
             g.onDartsCollected();

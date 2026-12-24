@@ -1,5 +1,6 @@
 #include "course_themes.hpp"
 #include "fixtures/golf_fixture.hpp"
+#include <SDL3_image/SDL_image.h>
 
 void test_rendering(const std::string& output)
 {
@@ -28,6 +29,7 @@ void test_rendering(const std::string& output)
     assert(red==255 && green==0 && blue==0);
     SDL_DestroySurface(layerImage);
     g.m_fontId=loadFont("assets/fonts/Roboto-Regular.ttf",28);
+    g.m_largeFontId=loadFont("assets/fonts/Roboto-Regular.ttf",64);
     g.m_compassFontId=loadFont("assets/fonts/Roboto-Regular.ttf",42);
     prepare(g,base); place(g,{705,300}); g.m_phase=Phase::Aiming;
     renderQueueClearFrame(frame,20,25,30);
@@ -42,6 +44,27 @@ void test_rendering(const std::string& output)
             assert(red==20 && green==25 && blue==30);
         }
     SDL_DestroySurface(headerImage);
+    {
+        g.m_players[0].ballColor=BALL_COLORS[0];
+        g.onMissedThrow();
+        assert(g.m_mishitTimer>0);
+        float x,y;
+        g.m_camera.worldToScreen(705,300,x,y);
+        SDL_Rect area{int(x)-240,int(y)-225,480,320};
+        for(int i=0;i<3;++i)
+        {
+            g.stepCoursePhysics(.16f);
+            renderQueueClearFrame(frame,20,25,30);
+            g.renderCourse(); g.renderBalls(); g.renderMishit();
+            assert(renderQueueSortByLayer(frame)==STATUS_OK && renderQueueDrawFlush(frame)==STATUS_OK);
+            auto* image=SDL_RenderReadPixels(getFrameRenderer(frame),&area);
+            assert(image);
+            assert(IMG_SavePNG(image,(output+"/mishit-"+std::to_string(i)+".png").c_str()));
+            SDL_DestroySurface(image);
+        }
+        g.stepCoursePhysics(.5f);
+        assert(g.m_mishitTimer==0);
+    }
     for(size_t i=0;i<4;++i) {
         prepare(g,course.holes[i]);
         g.m_course.holes[i]=course.holes[i];

@@ -326,8 +326,11 @@ bool NetworkVisionSource::runSession()
         }
         if(m_resetRequested.exchange(false, std::memory_order_acq_rel))
         {
+            m_pendingMisses.store(0);
             if(!dartSendSimple(sock, DartMsg::Reset)) return false;
         }
+        for(unsigned n=m_pendingMisses.exchange(0); n>0; --n)
+            if(!dartSendSimple(sock,DartMsg::BounceOut)) return false;
 
         if(const auto seq = m_missedSequence.exchange(0))
             if(!dartSendMarkMissed(sock,seq)) return false;
@@ -430,6 +433,7 @@ bool NetworkVisionSource::runSession()
 
                 recordPreviewUpdate(true, false);
                 const bool collected = msg.collected.value_or(msg.boardClear && !previousBoardClear);
+                if(collected) m_pendingMisses.store(0);
                 m_detections.publish(msg.darts, collected);
                 previousBoardClear = msg.boardClear;
                 {

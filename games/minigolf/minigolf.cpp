@@ -17,6 +17,7 @@
 #include "players/players.hpp"
 
 #include <SDL3/SDL_keycode.h>
+#include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3_ttf/SDL_ttf.h>
 
@@ -47,6 +48,7 @@ constexpr uint32_t Z_TRAIL     = CourseLayer::Trail;
 constexpr uint32_t Z_BALL      = CourseLayer::Ball;
 constexpr uint32_t Z_AIM_ARROW = CourseLayer::Aim;
 constexpr uint32_t Z_BANNER    = 200;
+constexpr float MISHIT_SECONDS = 0.85f;
 
 // Visual styling
 const Color CUP_COLOR         = {  10,  10,  10 };
@@ -264,6 +266,7 @@ Status MiniGolfGame::init(FrameID frameId)
     m_settleTimer           = 0.0f;
     m_lastShotHoled         = false;
     m_aimArrowTimer         = 0.0f;
+    m_mishitTimer           = 0.0f;
     m_waitingForCollect     = false;
     m_throwsRemainingInTurn = 0;
 
@@ -424,6 +427,7 @@ void MiniGolfGame::buildCurrentHole()
     m_settleTimer           = 0.0f;
     m_lastShotHoled         = false;
     m_aimArrowTimer         = 0.0f;
+    m_mishitTimer           = 0.0f;
     m_waitingForCollect     = false;
     m_throwsRemainingInTurn = throwsAvailableForPlayer(m_currentPlayer);
 }
@@ -656,6 +660,7 @@ void MiniGolfGame::stepCoursePhysics(float deltaTime)
         }
     }
 
+    m_mishitTimer = std::max(0.f,m_mishitTimer-deltaTime);
     // Fade the aim arrow in every phase.
     if(m_aimArrowTimer > 0.0f)
     {
@@ -664,19 +669,20 @@ void MiniGolfGame::stepCoursePhysics(float deltaTime)
 
 }
 
+bool MiniGolfGame::canMarkMiss() const
+{
+    if(m_phase != Phase::Aiming || m_waitingForCollect || !m_throwsRemainingInTurn ||
+       m_currentPlayer >= m_players.size()) return false;
+    const auto& p = m_players[m_currentPlayer];
+    return !p.finishedHole[m_currentHole] && !p.pendingReturn && p.hazardTimer <= 0 &&
+           b2Body_IsValid(p.ballBody) && getBodySpeedPx(*m_world,p.ballBody) <= SETTLE_SPEED_PXPS;
+}
+
 void MiniGolfGame::update(float deltaTime)
 {
     // Judge inputs against the state when they arrived, before physics or
     // collection can settle a ball and start another turn in this update.
-    bool readyForDart = m_phase == Phase::Aiming && !m_waitingForCollect
-        && m_throwsRemainingInTurn > 0 && m_currentPlayer < m_players.size();
-    if(readyForDart) {
-        const auto& p = m_players[m_currentPlayer];
-        readyForDart = !p.finishedHole[m_currentHole] && !p.pendingReturn
-            && p.hazardTimer <= 0 && b2Body_IsValid(p.ballBody)
-            && getBodySpeedPx(*m_world,p.ballBody) <= SETTLE_SPEED_PXPS;
-    }
-    if(!readyForDart) discardPendingDarts();
+    if(!canMarkMiss()) discardPendingDarts();
     stepCoursePhysics(deltaTime);
     // One confirmed position drives one stroke.
     (void)consumeDartLandedCount();
@@ -798,7 +804,11 @@ void MiniGolfGame::processDart(const DartPosition& pos)
     // angle=90 → +Y (down). If gameplay testing reveals the ball flies
     // 180° opposite where the player aimed, flip sign here, not in
     // course coordinates.
-    const float angleRad = pos.angle * (3.14159265358979f / 180.0f);
+    // A retained dart beyond double gives a full-power shot in a 30° cone.
+    // Sample once so the arrow and the actual impulse agree.
+    const bool outsideDouble = pos.normalizedRadius > DartBoardGeometry::RADIUS_DOUBLE_OUTER;
+    const float spread = outsideDouble ? 30.f * (SDL_randf() - .5f) : 0.f;
+    const float angleRad = (pos.angle + spread) * (3.14159265358979f / 180.0f);
     const float r        = std::clamp(pos.normalizedRadius, 0.0f, 1.0f);
     const float speedPx = strokeSpeed(r);
     const float dx       = std::cos(angleRad);
@@ -815,6 +825,8 @@ void MiniGolfGame::processDart(const DartPosition& pos)
     // they hit it.
     float bx = 0.0f, by = 0.0f;
     getBodyPositionPx(*m_world, p.ballBody, bx, by);
+    m_mishitOrigin = {bx,by};
+    m_mishitTimer = outsideDouble ? MISHIT_SECONDS : 0.f;
     m_aimArrowOriginX  = bx;
     m_aimArrowOriginY  = by;
     m_aimArrowDirX     = dx;
@@ -1180,6 +1192,7 @@ void MiniGolfGame::endCurrentTurn()
 
 void MiniGolfGame::beginNextTurn()
 {
+    m_mishitTimer = 0.f;
     // Also covers scramble attempts and handoffs triggered outside update().
     discardPendingDarts();
     if(m_currentPlayer >= m_players.size()) return;
@@ -1305,13 +1318,12 @@ void MiniGolfGame::onMissedThrow()
 {
     // Bounced out / not detected: count one stroke without moving the ball.
     // Only meaningful while we are actually waiting on this player's dart.
-    if(m_phase != Phase::Aiming) return;
-    if(m_waitingForCollect) return;
-    if(m_currentPlayer >= m_players.size()) return;
-    if(m_throwsRemainingInTurn == 0) return;
-    if(m_players[m_currentPlayer].hazardTimer > 0 || m_players[m_currentPlayer].pendingReturn) return;
+    if(!canMarkMiss()) return;
 
     PlayerState& p = m_players[m_currentPlayer];
+    getBodyPositionPx(*m_world,p.ballBody,m_mishitOrigin.x,m_mishitOrigin.y);
+    m_mishitTimer = MISHIT_SECONDS;
+    m_aimArrowTimer = 0.f;
     p.strokes[m_currentHole] = static_cast<uint8_t>(
         std::min<uint8_t>(STROKE_CAP, p.strokes[m_currentHole] + 1));
     m_throwsRemainingInTurn--;
@@ -1349,6 +1361,7 @@ void MiniGolfGame::render()
     renderBallTrails();
     renderBalls();
     renderAimArrow();
+    renderMishit();
     renderHoleBanner();
     renderScorecardPanel();
     renderScramble();
@@ -1716,6 +1729,48 @@ void MiniGolfGame::renderAimArrow()
     renderQueueAdd(fid, shaft);
 }
 
+
+void MiniGolfGame::renderMishit()
+{
+    if(m_mishitTimer <= 0 || m_largeFontId == INVALID_FONT_ID) return;
+    float x, y;
+    m_camera.worldToScreen(m_mishitOrigin.x,m_mishitOrigin.y,x,y);
+    // Spray from the impact position. Turn the fan inward near an edge.
+    const float vertical = y < COURSE_VIEW_Y + 160.f ? 1.f : -1.f;
+    const float bias = x < COURSE_VIEW_X + 180.f ? .72f :
+                       x > COURSE_VIEW_X + COURSE_VIEW_W - 180.f ? -.72f : 0.f;
+    for(int i=-4; i<=4; ++i)
+    {
+        const float t = MISHIT_SECONDS - m_mishitTimer - .024f*((i+4)*5%7);
+        if(t <= 0 || t >= .70f) continue;
+        const bool question = i%2 == 0;
+        const float a = bias + .32f*i;
+        const float distance = 17.f + (question ? 415.f : 275.f)*t;
+        const float cx = x + std::sin(a)*distance;
+        const float cy = y + vertical*std::cos(a)*distance + 320.f*t*t;
+        const float scale = (question ? .76f : .62f) *
+            std::min({1.f,t/.09f,(.70f-t)/.24f});
+        if(cx < COURSE_VIEW_X+24 || cx > COURSE_VIEW_X+COURSE_VIEW_W-24 ||
+           cy < COURSE_VIEW_Y+26 || cy > COURSE_VIEW_Y+COURSE_VIEW_H-26) continue;
+        auto glyph = [&](float ox, float oy, Color color) {
+            auto mark = std::make_shared<RenderText>();
+            mark->m_text = question ? "?" : "!";
+            mark->m_fontId = m_largeFontId;
+            mark->m_color = color;
+            mark->m_scaleX = 1.25f*scale;
+            mark->m_scaleY = scale;
+            mark->m_x = cx - (question ? 19.f : 10.f)*scale + ox;
+            mark->m_y = cy - 37.f*scale + oy;
+            mark->m_rotation = 22.f*a + (question ? -38.f : 45.f)*t;
+            mark->m_z = Z_AIM_ARROW+1;
+            renderQueueAdd(getFrameId(),mark);
+        };
+        // Dark keyline keeps the bright marks readable over pale obstacles.
+        for(float dx : {-1.5f,1.5f})
+            for(float dy : {-1.5f,1.5f}) glyph(dx,dy,{15,15,20});
+        glyph(0,0,question ? Color{255,216,48} : Color{255,255,255});
+    }
+}
 
 void MiniGolfGame::renderHoleBanner()
 {

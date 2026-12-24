@@ -1,4 +1,5 @@
 #include "../collection_state.hpp"
+#include "../hand_crop.hpp"
 #include <cassert>
 #include <iostream>
 
@@ -25,6 +26,9 @@ constexpr bool testCollection() {
     // No dart tracking even during hand-entry debounce. A brief hand does
     // not discard confirmed darts or turn into a collection.
     assert(tick(2000,true,true)==Action::SuppressDarts);
+    assert(!state.needsDartInference(Hand::Observed,start,1000));
+    assert(!state.needsDartInference(Hand::Cached,start,1000));
+    assert(state.needsDartInference(Hand::Absent,start,1000));
     assert(tick(2050,false,false)==Action::TrackDarts);
     assert(!state.boardClear && state.mode==State::Mode::Detecting);
     assert(tick(2100,true,true)==Action::SuppressDarts);
@@ -66,6 +70,17 @@ constexpr bool testCollection() {
 
 int main() {
     static_assert(testCollection());
+    // The landmark crop must follow the fingers for any camera orientation.
+    const cv::Point2f palm{300, 250};
+    for(cv::Point2f dir : {cv::Point2f{0,-1}, {1,0}, {0,1}, {-1,0}}) {
+        const auto wrist = palm - dir*40;
+        const auto middle = palm + dir*40;
+        const auto transform = handCropTransform(palm, wrist, middle, 100, 224);
+        auto map = [&](cv::Point2f p) { return transform * cv::Vec3f(p.x,p.y,1); };
+        assert(cv::norm(map(palm + dir*50) - cv::Vec2f(112,112)) < .001);
+        assert(map(wrist)[1] > map(middle)[1]);
+        assert(std::abs(map(wrist)[0] - map(middle)[0]) < .001);
+    }
     {
         // Manual training uses the configured number of fresh palm positives,
         // in addition to the hand and quiet timers, without any dart peaks.
@@ -107,5 +122,47 @@ int main() {
     assert(observe(6499, Hand::Absent, false) == Action::SuppressDarts);
     assert(observe(6500, Hand::Absent, false) == Action::FinishedRemoving);
     assert(observe(8000, Hand::Absent, false) == Action::TrackDarts);
-    std::cout << "PASS detect/collection: flicker, hand debounce, remaining darts, full quiet delay\n";
+    for(int i=0; i<3; ++i) {
+        assert(observe(8100+i*100, Hand::Absent, true) == Action::TrackDarts);
+        collection.confirmDart();
+    }
+    auto needsDarts = [&](int ms, Hand hand = Hand::Absent) {
+        return collection.needsDartInference(hand, DartCollectionState::Clock::time_point{} +
+                                             std::chrono::milliseconds(ms), 1000);
+    };
+    assert(!needsDarts(8400));
+    for(int ms=8400; ms<9400; ms+=100)
+        assert(observe(ms, Hand::Absent, true) == Action::SuppressDarts);
+    assert(observe(9400, Hand::Observed, true) == Action::SuppressDarts);
+    assert(observe(9500, Hand::Cached, true) == Action::SuppressDarts);
+    assert(observe(9600, Hand::Observed, true) == Action::StartedRemoving);
+    assert(!needsDarts(9700,Hand::Observed));
+    assert(!needsDarts(9700,Hand::Cached));
+    assert(!needsDarts(9700));
+    assert(observe(9800, Hand::Absent, false) == Action::SuppressDarts);
+    assert(collection.full());
+    assert(!needsDarts(10799) && needsDarts(10800));
+    assert(!needsDarts(10800,Hand::Observed));
+    assert(observe(10800, Hand::Absent, false) == Action::FinishedRemoving);
+    assert(collection.throwsUsed == 0);
+    assert(observe(10900, Hand::Absent, true) == Action::TrackDarts);
+    collection.recordMiss();
+    assert(collection.boardClear && needsDarts(10900));
+    collection.confirmDart();
+    assert(!collection.boardClear && !collection.full());
+    collection.recordMiss();
+    assert(collection.full() && !needsDarts(10900));
+    assert(observe(11000, Hand::Observed, false) == Action::SuppressDarts);
+    assert(observe(11100, Hand::Observed, false) == Action::StartedRemoving);
+    assert(observe(11200, Hand::Absent, false) == Action::SuppressDarts);
+    assert(needsDarts(12200));
+    assert(observe(12200, Hand::Absent, true) == Action::SuppressDarts);
+    assert(!needsDarts(12300) && collection.full());
+    assert(observe(12300, Hand::Absent, false) == Action::SuppressDarts);
+    assert(needsDarts(13300));
+    assert(observe(13300, Hand::Absent, false) == Action::FinishedRemoving);
+    assert(needsDarts(13400));
+    for(int i=0;i<4;++i) collection.recordMiss();
+    assert(collection.boardClear && collection.throwsUsed == 3 && collection.full());
+    std::cout << "PASS detect/collection: hand crop, three-dart cap, debounce, remaining darts, quiet delay\n";
 }

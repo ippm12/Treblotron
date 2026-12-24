@@ -51,7 +51,7 @@ class BuildContext:
         (output / 'portable.txt').write_text('Isolated test data')
         return output
 
-    def executable(self, name, sources, *, private_access=False, fonts=False):
+    def executable(self, name, sources, *, private_access=False, fonts=False, test_backend=False):
         output = self.directory(name)
         objects = output / 'objects'
         objects.mkdir(exist_ok=True)
@@ -81,6 +81,10 @@ class BuildContext:
             compiled = list(pool.map(compile_one, sources))
         command = []
         for arg in self.link:
+            if test_backend and arg.endswith(('/detect/ort_backend.cpp.obj',
+                                               '/detect/cpu_backend.cpp.obj',
+                                               '/detect/trt_backend.cpp.obj')):
+                continue  # The test supplies createInferenceBackend().
             if arg.endswith('/startup.cpp.obj'):
                 command.extend(map(str, compiled))
             elif not arg.startswith('-Wl,--out-implib,'):

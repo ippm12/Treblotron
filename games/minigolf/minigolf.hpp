@@ -144,6 +144,7 @@ class MiniGolfGame : public Game
         void onKeyDown(uint32_t keycode) override;
         void onGamepadButton(uint8_t button, bool pressed) override;
         void onMissedThrow() override;
+        bool canMarkMiss() const override;
         void onDartsCollected() override;
         bool awaitingCollection() const override;
         void onMouseClick(float x,float y,uint8_t button) override;
@@ -192,6 +193,7 @@ class MiniGolfGame : public Game
         void renderHashCompass();
         void renderBalls();
         void renderAimArrow();
+        void renderMishit();
         void renderHoleBanner();
         void renderScorecardPanel();
         void renderGameOverScreen();
@@ -251,6 +253,8 @@ class MiniGolfGame : public Game
 
         // Aim arrow state — populated when a stroke is initiated, fades.
         float   m_aimArrowTimer     = 0.0f;
+        Vec2    m_mishitOrigin{};
+        float   m_mishitTimer = 0.0f;
         float   m_aimArrowDirX      = 0.0f;
         float   m_aimArrowDirY      = 0.0f;
         float   m_aimArrowLengthPx  = 0.0f;

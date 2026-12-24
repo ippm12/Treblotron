@@ -12,7 +12,7 @@ Status RenderGolfBall::render(FrameID frameId) const
     // Each clipped dimple triangle can produce at most two triangles.
     constexpr int DIMPLE_COUNT = 96;
     constexpr float DIMPLE_RADIUS = 0.095f;
-    std::array<SDL_Vertex, 32*3 + DIMPLE_COUNT*8*6> vertices{};
+    std::array<SDL_Vertex, 2*32*3 + DIMPLE_COUNT*8*6> vertices{};
     int count = 0;
     auto vertex = [&](float x, float y, float shade) {
         SDL_Vertex v{};
@@ -30,11 +30,19 @@ Status RenderGolfBall::render(FrameID frameId) const
         }
         return points;
     }();
-    for(int i=0;i<32;++i) {
-        vertices[count++]=vertex(0,0,1.0f);
-        vertices[count++]=vertex(ring[i].x,ring[i].y,1.0f);
-        vertices[count++]=vertex(ring[(i+1)%32].x,ring[(i+1)%32].y,1.0f);
-    }
+    // A thin screen-space rim stays visible at every zoom without changing physics.
+    auto disc = [&](float extent, float shade) {
+        for(int i=0;i<32;++i) {
+            const auto& a=ring[i];
+            const auto& b=ring[(i+1)%32];
+            vertices[count++]=vertex(0,0,shade);
+            vertices[count++]=vertex(a.x*extent,a.y*extent,shade);
+            vertices[count++]=vertex(b.x*extent,b.y*extent,shade);
+        }
+    };
+    if(radius <= 0) return STATUS_OK;
+    disc(1.0f + 1.5f/radius, 0.0f);
+    disc(1.0f, 1.0f);
     // Cache spherical patches once. Rotate/project each patch, clipping its
     // triangles against the front hemisphere to avoid popping at the rim.
     static const auto patches = [] {

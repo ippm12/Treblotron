@@ -40,7 +40,7 @@ struct GameBarInfo
 struct DartPosition
 {
     float angle;            // degrees, atan2 convention (0=right, positive CCW)
-    float normalizedRadius; // 0.0 (center) to 1.0 (double outer edge)
+    float normalizedRadius; // 1.0 at double outer edge, >1 on the surround
 };
 
 class Game;
@@ -121,6 +121,10 @@ class Game
          * with a throw budget should override.
          */
         virtual void onMissedThrow() {}
+        virtual bool canMarkMiss() const {
+            const auto info = getBarInfo();
+            return info.state == GameState::PlayerTurn && info.throwsRemaining > 0;
+        }
 
         /**
          * Main-thread message from vision after a completed pickup, including

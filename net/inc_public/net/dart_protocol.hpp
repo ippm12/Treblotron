@@ -80,6 +80,9 @@ enum class DartMsg : uint16_t
     SaveCapture  = 5,
     Settings     = 6,
     MarkMissed   = 7,
+    // Optional hand-only pickup optimization. Unlike MarkMissed (debug
+    // capture), this is a throw with no board change. Older peers ignore it.
+    BounceOut    = 8,
 
     // server → client
     HelloAck     = 128,

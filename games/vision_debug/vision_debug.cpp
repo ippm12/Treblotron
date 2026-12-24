@@ -7,6 +7,7 @@
 #include "vision_debug.hpp"
 #include "vision/vision.hpp"
 #include "detect/wire_calibration.hpp"
+#include "dart/dart_detection.hpp"
 #include "game_lib/game_manager.hpp"
 #include "game_lib/game_helpers.hpp"
 #include "games/main_menu.hpp"
@@ -64,7 +65,6 @@ static constexpr float    BOARD_SCALE    = 0.95f;
 static constexpr float    DART_LIST_X    = 1360.0f;
 static constexpr float    DART_LIST_Y    = 650.0f;
 static constexpr float    DART_LIST_LINE = 32.0f;
-static constexpr size_t   DART_LIST_MAX  = 12;
 
 // Input hints
 static constexpr float    HINTS_Y        = 862.0f;
@@ -207,18 +207,11 @@ void VisionDebugScreen::update(float deltaTime)
     DartPosition pos;
     while(popDartPosition(pos))
     {
-        auto seg = polarToSegment(pos.angle, pos.normalizedRadius);
-        if(seg.has_value())
-        {
-            TrackedDart td;
-            td.segment          = seg.value();
-            td.angle            = pos.angle;
-            td.normalizedRadius = pos.normalizedRadius;
-            m_trackedDarts.push_back(td);
-            m_hitPositions.push_back(pos);
-
-            m_board.highlightSegment(seg.value());
-        }
+        // Drain extra events from older servers without replacing a real throw.
+        if(m_hitPositions.size() >= DARTS_PER_VISIT) continue;
+        m_hitPositions.push_back(pos);
+        if(auto seg = polarToSegment(pos.angle, pos.normalizedRadius))
+            m_board.highlightSegment(*seg);
     }
     }  // end "update" scope
 
@@ -395,7 +388,8 @@ void VisionDebugScreen::render()
     {
         // Header
         auto header = std::make_shared<RenderText>();
-        header->m_text     = "Tracked Darts";
+        header->m_text     = "Tracked Darts   " + std::to_string(m_hitPositions.size())
+                           + " / " + std::to_string(DARTS_PER_VISIT);
         header->m_color    = {200, 200, 200};
         header->m_fontId   = m_bodyFontId;
         header->m_rotation = 0.0f;
@@ -406,22 +400,15 @@ void VisionDebugScreen::render()
         header->m_z        = BASE_Z;
         renderQueueAdd(fid, header);
 
-        // Show most recent darts (scroll to bottom)
-        size_t startIdx = 0;
-        if(m_trackedDarts.size() > DART_LIST_MAX)
-        {
-            startIdx = m_trackedDarts.size() - DART_LIST_MAX;
-        }
-
         float y = DART_LIST_Y + DART_LIST_LINE + 4.0f;
-        for(size_t i = startIdx; i < m_trackedDarts.size(); i++)
+        for(size_t i = 0; i < m_hitPositions.size(); i++)
         {
-            const TrackedDart& td = m_trackedDarts[i];
-
-            std::string line = std::to_string(i + 1) + ". "
-                + getSegmentName(td.segment)
-                + "  (a:" + std::to_string(static_cast<int>(td.angle))
-                + " r:" + std::to_string(td.normalizedRadius).substr(0, 4) + ")";
+            const auto& td = m_hitPositions[i];
+            const auto segment = polarToSegment(td.angle, td.normalizedRadius);
+            char line[96];
+            std::snprintf(line, sizeof(line), "%zu. %s  (a:%.0f r:%.3f)", i+1,
+                          segment ? getSegmentName(*segment) : "Outside double (0)",
+                          td.angle, td.normalizedRadius);
 
             auto text = std::make_shared<RenderText>();
             text->m_text     = line;
@@ -438,7 +425,7 @@ void VisionDebugScreen::render()
             y += DART_LIST_LINE;
         }
 
-        if(m_trackedDarts.empty())
+        if(m_hitPositions.empty())
         {
             auto empty = std::make_shared<RenderText>();
             empty->m_text     = "No darts detected";
@@ -628,7 +615,6 @@ void VisionDebugScreen::resetDarts()
 
 void VisionDebugScreen::onDartsCollected()
 {
-    m_trackedDarts.clear();
     m_hitPositions.clear();
     m_board.unhighlightAll();
 }

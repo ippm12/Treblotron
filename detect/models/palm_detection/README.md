@@ -1,13 +1,11 @@
 # palm_detection
 
-Google MediaPipe BlazePalm — palm detector used as a presence-only signal
-to drive the "removing darts" state in `detect/dart_detector.cpp`
-(see `vision_source.hpp` for the state machine).
-
-We run BlazePalm on one of the three pre-warped 720×720 camera frames per
-inference cycle (round-robin), resizing to the model's native 192×192. We
-care only about *whether a hand is present*, never about the location, so
-the regressor output is bound but ignored.
+BlazePalm and the hand landmark model suppress dart confirmations and drive
+pickup in `detect/collection_state.hpp`. Idle detection checks one raw camera
+frame per cycle, rotating through all three views. When the locator proposes
+a dart, the detector checks the other views in that same set of frames until
+it finds a hand or clears all three. A cached positive blocks scoring while
+the cameras rotate. Only fresh observations advance the pickup debounce.
 
 ## Source
 
@@ -156,9 +154,8 @@ Tensor names hardcoded in `detect/dart_detector.cpp` —
        point up in the destination.
     3. Long-side-of-bbox × 2.6 = source square edge; warpAffine into
        the 224×224 destination.
-    4. Center shifted by `-0.5 × longSide` along the wrist→middle axis
-       (MediaPipe `detection_to_roi` convention — keeps the palm
-       centered, not the wrist).
+    4. Shift the crop center half a long side from the palm toward the
+       fingers along the wrist-to-middle-knuckle axis.
 
 #### Outputs
 

@@ -170,6 +170,7 @@ void LocalVisionSource::inferenceLoop()
             calibration = revision;
             trainingMode = manual;
             m_detector.reset();
+            m_pendingMisses.store(0);
             m_detections.reset();
         }
 
@@ -216,6 +217,8 @@ void LocalVisionSource::inferenceLoop()
         }
 
         const bool wantPreview = previewEnabled();
+        for(unsigned n=m_pendingMisses.exchange(0); n>0; --n)
+            m_detector.recordMiss();
         const bool ran = m_detector.run(rawMats, result);
         if(revision!=calibrationGeneration()) continue;
         if(!ran)
@@ -253,6 +256,7 @@ void LocalVisionSource::inferenceLoop()
             if(m_detector.makePreview(rawMats, sequence, previewCamera(), preview)) publishPreview(std::move(preview));
         }
 
+        if(result.collected) m_pendingMisses.store(0);
         m_detections.publish(result.newDarts, result.collected);
 
         {

@@ -8,6 +8,41 @@ void test_turns()
     [[maybe_unused]] auto& course=fixture.course;
     [[maybe_unused]] auto& base=fixture.base;
     {
+        prepare(g,base);
+        g.m_phase=Phase::Aiming;
+        const auto start=position(g);
+        assert(g.canMarkMiss());
+        for(int i=0;i<4;++i) g.onMissedThrow();
+        assert(g.m_players[0].strokes[0]==3 && g.awaitingCollection() && !g.canMarkMiss());
+        assert(near(position(g).x,start.x) && near(position(g).y,start.y));
+        assert(near(getBodySpeedPx(*g.m_world,g.m_players[0].ballBody),0));
+        g.onDartsCollected();
+        assert(g.m_currentPlayer==1 && g.m_throwsRemainingInTurn==3);
+    }
+    {
+        // Cross the +/-180 seam. At the wire the direction is exact. Outside
+        // it, the full-power impulse and displayed aim share the sampled angle.
+        bool left=false, right=false;
+        SDL_srand(42);
+        for(int i=0;i<33;++i) {
+            prepare(g,base);
+            g.m_phase=Phase::Aiming;
+            g.processDart({179.f, i==0 ? 1.f : 1.03f});
+            assert((g.m_mishitTimer>0) == (i>0));
+            const auto velocity=b2Body_GetLinearVelocity(g.m_players[0].ballBody);
+            const float delta=std::remainder(std::atan2(g.m_aimArrowDirY,g.m_aimArrowDirX)*180.f/3.14159265f-179.f,360.f);
+            assert(near(getBodySpeedPx(*g.m_world,g.m_players[0].ballBody),750.f));
+            assert(near(velocity.x,7.5f*g.m_aimArrowDirX) && near(velocity.y,7.5f*g.m_aimArrowDirY));
+            if(i==0) assert(near(delta,0));
+            assert(std::abs(delta)<=15.001f);
+            left |= delta < -1.f;
+            right |= delta > 1.f;
+            g.onMissedThrow();
+            assert(!g.canMarkMiss() && g.m_players[0].strokes[0]==1);
+        }
+        assert(left && right);
+    }
+    {
         // An input received during motion must not become the next player's
         // first shot, including the frame that settles the previous ball.
         prepare(g,base);
@@ -34,6 +69,8 @@ void test_turns()
         if(blocked==0) p.hazardTimer=1;
         if(blocked==1) p.pendingReturn=true;
         if(blocked==2) setBodyVelocityPx(*g.m_world,p.ballBody,100,0);
+        assert(!g.canMarkMiss());
+        g.onMissedThrow();
         g.onDartPositionCalculated(0,0.2f);
         g.update(0);
         DartPosition queued;

@@ -23,6 +23,13 @@
 #include "vision/vision_link.hpp"
 #include "players/players.hpp"
 
+namespace {
+constexpr float MISS_X = GameLayout::RIGHT_PANEL_X;
+constexpr float MISS_Y = GameLayout::BAR_Y - 60.f;
+constexpr float MISS_W = 278.f;
+constexpr float MISS_H = 56.f;
+}
+
 
 // ============================================================================
 // Game base class
@@ -197,6 +204,12 @@ Status GameManager::initialize()
 
     // Register input handlers — GameManager owns these and forwards to games
     registerFrameKeyHandler(m_frameId, [this, settingsShortcut](FrameID, uint32_t keycode, bool pressed) {
+        if(keycode == SDLK_M)
+        {
+            const bool repeated = pressed && m_missHeld;
+            m_missHeld = pressed;
+            if(repeated) return;
+        }
         if(!pressed || !m_currentGame) return;
 
         if(m_settingsOpen)
@@ -225,18 +238,7 @@ Status GameManager::initialize()
             return;
         }
 
-        // Manual missed-throw button — works in any game whose current
-        // turn still has throws remaining. Pass through to the game's
-        // own keyhandler in any other state so games can use 'M' freely.
-        if(keycode == SDLK_M)
-        {
-            const GameBarInfo info = m_currentGame->getBarInfo();
-            if(info.state == GameState::PlayerTurn && info.throwsRemaining > 0)
-            {
-                m_currentGame->onMissedThrow();
-                return;
-            }
-        }
+        if(keycode == SDLK_M && markMiss()) return;
 
         m_currentGame->onKeyDown(keycode);
     });
@@ -287,18 +289,7 @@ Status GameManager::initialize()
             return;
         }
 
-        // Manual missed-throw button (X on Xbox controller). Same gating
-        // as the keyboard 'M' — only fires during PlayerTurn with throws
-        // left, otherwise passes through.
-        if(button == SDL_GAMEPAD_BUTTON_WEST)
-        {
-            const GameBarInfo info = m_currentGame->getBarInfo();
-            if(info.state == GameState::PlayerTurn && info.throwsRemaining > 0)
-            {
-                m_currentGame->onMissedThrow();
-                return;
-            }
-        }
+        if(button == SDL_GAMEPAD_BUTTON_WEST && markMiss()) return;
 
         m_currentGame->onGamepadButton(button, pressed);
     });
@@ -461,6 +452,8 @@ Status GameManager::loadGame(GamePtr game, std::function<GamePtr()> restartFacto
             {
                 if(m_settingsOpen) return;
                 if(m_paused) { handlePauseClick(x,y,button); return; }
+                if(button == SDL_BUTTON_LEFT && x >= MISS_X && x < MISS_X + MISS_W &&
+                   y >= MISS_Y && y < MISS_Y + MISS_H && markMiss()) return;
                 game->onMouseClick(x, y, button);
             });
     }
@@ -833,6 +826,14 @@ static constexpr float    DART_CIRCLE_Y        = BAR_Y + BAR_HEIGHT * 0.5f;
 static constexpr size_t   MAX_PLAYER_NAME_DISPLAY = 12;  // Max characters to display for player name
 
 
+bool GameManager::markMiss()
+{
+    if(!m_currentGame || !m_currentGame->canMarkMiss()) return false;
+    m_currentGame->onMissedThrow();
+    recordVisionMiss();
+    return true;
+}
+
 void GameManager::enqueueBar(const GameBarInfo& info)
 {
     // Bar background
@@ -947,6 +948,22 @@ void GameManager::enqueueBar(const GameBarInfo& info)
         }
     }
     // Blank: background only
+
+    if(m_currentGame && m_pauseFontId != INVALID_FONT_ID && m_currentGame->canMarkMiss())
+    {
+        auto button = std::make_shared<RenderShape>();
+        button->m_type = ShapeType::Box;
+        button->m_color = {30, 30, 30};
+        button->m_x = MISS_X;
+        button->m_y = MISS_Y;
+        button->m_width = MISS_W;
+        button->m_height = MISS_H;
+        button->m_z = BAR_Z;
+        renderQueueAdd(m_frameId, button);
+        m_inputHints.render(m_frameId, m_pauseFontId, MISS_X + 6, MISS_Y, BAR_Z, {
+            {SDLK_M, SDL_GAMEPAD_BUTTON_WEST, "mark miss"}
+        });
+    }
 
     // Pause hint (shown for all pauseable games, regardless of state)
     if(m_currentGame && m_currentGame->isPauseable() && m_pauseFontId != INVALID_FONT_ID)

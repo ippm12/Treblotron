@@ -72,7 +72,9 @@ plus points-per-round for each player.
 
 <img src="docs/images/game-minigolf.png" alt="Mini Golf: four players on Sandstone Bend, a desert course with sand traps, walls, numbered aiming guides and a ball trail beside the scoreboard" width="100%">
 
-Every dart is a putt: where it lands sets the direction and power. Play 3, 6 or
+Each dart sets a putt's direction and power. Beyond the outer double wire,
+the ball travels at full power with a random deviation of up to 15° either
+side of the dart's direction. Play 3, 6 or
 9 holes across themed courses with sand, ice, water, bumpers, timed lasers,
 portals and moving obstacles. Play individually or in teams with alternate shot
 or scramble, and create or edit courses with the
@@ -80,6 +82,15 @@ or scramble, and create or edit courses with the
 
 Dartfleet, Cricket and Mini Golf have team modes, so an evening with six people
 does not turn into six separate scores. X01 is per player.
+
+### Bounce-outs and complete misses
+
+Press **M**, controller **X** (west), or click **mark miss** once for a throw
+that left no dart on the board. X01 and Cricket award nothing, Dartfleet
+uses one shot, and Mini Golf counts a stroke without moving the ball.
+In Mini Golf, **?** and **!** marks spray from the ball on a manual miss
+or a detected shot outside double. A tracked outside-double dart
+already uses a throw. Only mark a miss when the throw hasn't been counted.
 
 ## Planned
 
@@ -268,13 +279,14 @@ of the same three-dart board.
   Live play requires a stable position across the configured frame count
   and hold time. On confirmation, Treblotron saves the masks and tip and
   reuses the features it just computed. No extra encoder pass is needed.
-- **Hold the reference.** An unchanged board or an unconfirmed candidate
-  leaves the saved state alone. The final column shows why a quiet frame
-  can still have three darts in it.
-- **Collect the darts.** A sustained hand detection pauses scoring and
-  switches the comparison back to the empty board. A dart left behind can
-  now show up again. Once the hand is gone and the board stays clear for
-  the quiet period, the next visit can begin.
+- **Wait for pickup.** The last column illustrates a model comparison on
+  the recorded repeat. In live play, three throws including manual misses
+  switch the loop to hand tracking alone. A manual miss uses no mask slot.
+- **Collect the darts.** After a sustained hand detection, the hand tracker
+  waits for the configured quiet period. The segmenter then checks all three
+  cameras against the empty board. A remaining dart holds the turn and
+  triggers a recheck after another quiet period. The locator stays off until
+  the board clears.
 
 The three numbered diagrams use the same recorded visit from the
 [bundled reference set](detect/models/temporal_v1). The [figure script](scripts/temporal_figures.py)

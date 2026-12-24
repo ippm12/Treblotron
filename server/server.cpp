@@ -331,6 +331,7 @@ namespace
 
         /** Applied by the inference loop, so a reset can't land mid-run(). */
         std::atomic<bool> resetPending{false};
+        std::atomic<unsigned> pendingMisses{0};
 
         /**
          * Serviced by the inference loop right after a cycle, so the frames
@@ -465,7 +466,11 @@ namespace
                     }
                     break;
                 }
+                case DartMsg::BounceOut:
+                    if(payload.empty()) ++st.pendingMisses;
+                    break;
                 case DartMsg::Reset:
+                    st.pendingMisses.store(0);
                     LOG_INFO(SERVER_LOG_ID, "client {} requested a board reset", peer);
                     st.resetPending.store(true, std::memory_order_release);
                     break;
@@ -718,7 +723,10 @@ namespace
             decodeFrames(msg, frames);
             const auto tDecoded   = std::chrono::steady_clock::now();
 
+            for(unsigned n=st.pendingMisses.exchange(0); n>0; --n)
+                f_detector.recordMiss();
             const bool detected = f_detector.run(frames, result);
+            if(detected && result.collected) st.pendingMisses.store(0);
             if(detected)
             {
                 reply.status     = result.status;
@@ -966,8 +974,17 @@ Status runServerSelfTest(const DartServerConfig& config)
         return STATUS_ERROR_GENERIC;
     }
 
+    for(unsigned n=0; n<DARTS_PER_VISIT; ++n) f_detector.recordMiss();
+    if(!f_detector.run(frames,result) || !result.newDarts.empty() || result.collected ||
+       result.status.find("|Hand only")==std::string::npos)
+    {
+        LOG_CRITICAL(SERVER_LOG_ID, "selftest FAILED: full visit did not switch to hand tracking");
+        f_detector.shutdown();
+        shutdownWireCalibration();
+        return STATUS_ERROR_GENERIC;
+    }
     LOG_INFO(SERVER_LOG_ID,
-             "selftest PASSED — last synthetic cycle {} ms", lastMs);
+             "selftest PASSED — last synthetic cycle {} ms, pickup {}", lastMs,result.status);
     f_detector.shutdown();
     shutdownWireCalibration();
     return STATUS_OK;

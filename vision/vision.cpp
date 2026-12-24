@@ -164,6 +164,11 @@ void resetVisionDarts()
 }
 
 
+void recordVisionMiss()
+{
+    if(f_visionSource) f_visionSource->recordMiss();
+}
+
 bool markMissedVisionDart(const DartPreview& preview)
 {
     return f_visionSource && f_visionSource->markMissed(preview);

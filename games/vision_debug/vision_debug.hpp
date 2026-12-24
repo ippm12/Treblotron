@@ -37,13 +37,6 @@ class VisionDebugScreen : public Game
         void onGamepadButton(uint8_t button, bool pressed) override;
 
     private:
-        struct TrackedDart
-        {
-            DartSegment segment;
-            float angle;
-            float normalizedRadius;
-        };
-
         void resetDarts();
         void updateComposite();
 
@@ -57,7 +50,6 @@ class VisionDebugScreen : public Game
         bool         m_simMode = false;
 
         DartBoard    m_board;
-        std::vector<TrackedDart>   m_trackedDarts;
         std::vector<DartPosition>  m_hitPositions;
 
         SDL_Texture*          m_compositeTexture = nullptr;

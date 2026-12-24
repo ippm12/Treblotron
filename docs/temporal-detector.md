@@ -6,6 +6,10 @@ Start with all three cameras calibrated and the board clear. Wait for **Detector
 
 The turquoise readout shows the current processing time in milliseconds, the rolling median (p50), the 95th percentile (p95) and the sample count. It measures the detector thread from receipt of a complete RGB triplet through resizing, model calls and transfers, hand filtering, alignment, contact decoding and confirmation. It excludes acquisition waits, JPEG/network transport, preview creation, capture saves and UI rendering. The UI and detector rates below it include scheduling effects. Rendering can still compete for GPU resources.
 
+After throw three the readout changes to **Hand only**. In a game, **M**, controller **X** or **mark miss** counts a bounce-out towards the three throws without changing the accepted images. Vision Debug's **M** still saves an example for investigation.
+
+During pickup the hand filter waits for a hand-free interval (one second by default). **Board check** then runs the segmenter once against the saved empty reference, with all prior dart slots cleared. At least 16 connected pixels at or above 0.5 probability in any 160 × 90 mask keep the turn open. **Dart remaining** means Treblotron will retry after another quiet interval. Another hand restarts the timer. Only a clean check advances the turn. The locator stays off throughout pickup, and both pickup timings stay out of the normal detector percentiles.
+
 Let the counter reach 100, then wait another 100 updates to exclude warmup. Report **precision, p50 and p95** on an idle board, during throws and during pickup. The target is 50 ms or less for one update. Do not include time waiting for the confirmation hold in a single inference measurement. Camera gaps, realignment and resets restart the timing window.
 
 ## Build on the target Jetson
@@ -16,7 +20,7 @@ Use the existing Treblotron Jetson build environment, including TensorRT 11, CUD
 python3 detect/models/temporal_v1/engines.py build
 cmake --preset app-local-jetson -DTREBLOTRON_USE_SYSTEM_OPENCV=ON
 cmake --build --preset app-local-jetson -j 2
-./build-app-local-jetson/bin/Treblotron
+./build-app-local-jetson/Treblotron
 ```
 
 The first command builds the three device-specific plans and checks 28 decisions across four training visits. If the plans already exist, run the following instead of building them again.
@@ -49,9 +53,10 @@ Native verification invalidates old receipts first and writes version 2 receipts
 ## What to check live
 
 1. Verify the bull, 20 and both double and treble boundaries in Board Alignment. Keep the saved radial camera mapping or refit if the camera moved.
-2. Watch an unchanged empty board, then throw three darts. Each confirmed dart advances the reference once. Stationary earlier darts should not register again.
-3. Reach in, remove two darts, withdraw and wait. A remaining dart should keep the detector in Removing. Collect the last dart and wait for the quiet period. Confirm the next visit starts from an empty board.
-4. Check manual reset on an empty board, recalibration, and restoring a camera after a pause. Check close tips, wires, crossings and outside-double throws. Record missed, duplicate or incorrect scores separately from timing.
+2. Reach across the empty board and withdraw. Check that the hand never adds a throw. Allow the detector to return to Detecting before throwing.
+3. Throw three darts. A confirmed miss beyond the double wire should appear as **Outside double (0)** and use one slot. At **3 / 3** the detector waits for pickup. Reaching for the darts must leave the list at three.
+4. Remove two darts, withdraw and wait. A remaining dart should keep the detector in Removing. Collect the last dart and wait for the quiet period. Confirm the count returns to zero and the next throw registers.
+5. Check manual reset on an empty board, recalibration, and restoring a camera after a pause. Check close tips, wires and crossings. Record missed, duplicate or incorrect scores separately from timing.
 
 ## Implementation
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "detect/inference_backend.hpp"
+#include "dart/dart_detection.hpp"
 #include "detect/inference_capture.hpp"
 #include "heatmap_peak.hpp"
 #include <opencv2/imgproc.hpp>
@@ -21,7 +22,8 @@ class TemporalPipeline
     cv::Mat previewGrid;
     CameraTransforms installed;
     uint64_t revision = 0;
-    int slot = 0;
+    unsigned slot = 0;
+    static_assert(DARTS_PER_VISIT == 3, "The exported models have three history slots");
 
     static float canonical(int i, int size) { return (i+.5f)*(896.f/size)-88.5f; }
 
@@ -195,7 +197,7 @@ public:
         return encoder->run();
     }
 
-    bool propose(cv::Mat* masks)
+    bool segment(cv::Mat* masks)
     {
         if(!stage(1) || !decoder->run()) return false;
         for(int c=0;c<3;++c)
@@ -208,6 +210,28 @@ public:
                 masks[c].ptr<float>()[j]=1.f/(1.f+std::exp(-logits[j]));
             }
         }
+        return true;
+    }
+
+    // A pickup can leave several darts or an out-of-range dart. The locator
+    // expects a single new contact, so check the raw segmentations directly.
+    static bool occupied(const cv::Mat* masks)
+    {
+        constexpr int minArea = 16; // connected pixels at 160 x 90
+        cv::Mat binary, labels, stats, centroids;
+        for(int c=0;c<3;++c)
+        {
+            cv::compare(masks[c],.5,binary,cv::CMP_GE);
+            if(cv::countNonZero(binary)<minArea) continue;
+            const int n=cv::connectedComponentsWithStats(binary,labels,stats,centroids,8);
+            for(int i=1;i<n;++i)
+                if(stats.at<int>(i,cv::CC_STAT_AREA)>=minArea) return true;
+        }
+        return false;
+    }
+
+    bool locate(const cv::Mat* masks)
+    {
         const auto rgb=encoder->input(0);
         auto dst=locator->input(0), context=locator->input(1);
         cv::parallel_for_(cv::Range(0,3*720),[&](const cv::Range& range){
@@ -231,7 +255,7 @@ public:
 
     bool accept(float tx,float ty,const cv::Mat* masks)
     {
-        if(!stage(6) || !decoder->wait()) return false;
+        if(slot >= DARTS_PER_VISIT || !stage(6) || !decoder->wait()) return false;
         for(int c=0;c<3;++c)
         {
             std::copy_n(masks[c].ptr<float>(),M,decoder->input(0)+(3*c+slot)*M);
@@ -245,7 +269,7 @@ public:
                 const float dx=canonical(x,360)-tx, dy=canonical(y,360)-ty;
                 tip[y*360+x]=std::exp(-(dx*dx+dy*dy)/50.f);
             }
-        slot=(slot+1)%3;
+        ++slot;
         return true;
     }
 

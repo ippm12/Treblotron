@@ -1,4 +1,5 @@
 #pragma once
+#include "dart/dart_detection.hpp"
 #include <chrono>
 #include <optional>
 
@@ -11,6 +12,7 @@ struct DartCollectionState {
     enum class Action { TrackDarts, SuppressDarts, StartedRemoving, FinishedRemoving };
     Mode mode = Mode::Detecting;
     bool boardClear = true;
+    unsigned throwsUsed = 0;
     bool handWasPresent = false;
     int observations = 0;
     Clock::time_point handSince{};
@@ -24,10 +26,11 @@ struct DartCollectionState {
                 return Action::SuppressDarts;
             }
             if(!quietSince) quietSince = now;
-            if(now - *quietSince >= std::chrono::milliseconds(clearHoldMs)) {
+            if(quietPeriodElapsed(now,clearHoldMs)) {
                 mode = Mode::Detecting;
                 handWasPresent = false;
                 boardClear = true;
+                throwsUsed = 0;
                 return Action::FinishedRemoving;
             }
             return Action::SuppressDarts;
@@ -50,10 +53,28 @@ struct DartCollectionState {
             return Action::SuppressDarts;
         }
         handWasPresent = false;
-        return Action::TrackDarts;
+        // A full visit still needs the hand and quiet-board checks above.
+        return full() ? Action::SuppressDarts : Action::TrackDarts;
     }
 
-    constexpr void confirmDart() { boardClear = false; }
+    constexpr bool full() const { return throwsUsed >= DARTS_PER_VISIT; }
+    constexpr bool quietPeriodElapsed(Clock::time_point now, int holdMs) const {
+        return quietSince && now - *quietSince >= std::chrono::milliseconds(holdMs);
+    }
+    // After throw three, wait for a complete pickup and hand-free interval.
+    // Check for leftover darts only at the handoff, never to score a fourth.
+    constexpr bool needsDartInference(Hand hand, Clock::time_point now, int holdMs) const {
+        if(hand != Hand::Absent) return false;
+        if(mode == Mode::Removing) return quietPeriodElapsed(now,holdMs);
+        return !full();
+    }
+    constexpr void recordMiss() {
+        if(mode == Mode::Detecting && !full()) ++throwsUsed;
+    }
+    constexpr void confirmDart() {
+        if(!full()) ++throwsUsed;
+        boardClear = false;
+    }
 
     constexpr void interruptObservation() {
         handWasPresent = false;
