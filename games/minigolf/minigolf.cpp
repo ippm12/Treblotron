@@ -1762,7 +1762,8 @@ void MiniGolfGame::renderMishit()
             mark->m_x = cx - (question ? 19.f : 10.f)*scale + ox;
             mark->m_y = cy - 37.f*scale + oy;
             mark->m_rotation = 22.f*a + (question ? -38.f : 45.f)*t;
-            mark->m_z = Z_AIM_ARROW+1;
+            // A swing and a miss leaves the aiming guides on screen.
+            mark->m_z = Z_HASH + 1;
             renderQueueAdd(getFrameId(),mark);
         };
         // Dark keyline keeps the bright marks readable over pale obstacles.
