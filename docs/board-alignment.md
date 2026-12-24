@@ -55,7 +55,14 @@ replaces operator verification after a hardware change.
 1280 × 720 raw point p set x = (p − (640,360)) / 640 and
 u = x (1 + k · dot(x,x)). Project (u.x,u.y,1) through row-major A and divide
 by its third component. Multiply by the destination radius and add (360,360).
-The scoring and inference radius is 290, the number preview radius is 256.
+The projection scale stays at 290 for scoring and inference and 256 for the
+number preview. Both bands use a 10 mm blade apex spacing. Fit the colour
+centres at 0.6055 and 0.9765 with half-width 5/170 in projection units.
+In the scoring image the triple boundaries are 167.066 and 184.124 px and
+doubles are 274.656 and 291.714 px. Every blade is one scoring boundary.
+The detector divides by the actual outer radius so 1.0 still means the rim
+in games and on the network. Update client and server together. Existing
+automatic A/k fits retain their scale. Manual clicks map to blade apexes.
 The wide 896 training view adds (88,88) to scoring coordinates.
 
 For inverse sampling, first project the unit destination through inverse A.
@@ -93,8 +100,9 @@ On the 52 review triplets from one rig, 51 completed, including four
 alternate clicks. One obscured bull was rejected. All 50 subsequent
 usable refits retained orientation. Median pairwise disagreement was
 0.78 scoring pixels on sector boundaries and 0.60 on colored centerlines.
-Median distance to the wire annotations was 3.09 pixels. The median cold
-fit plus simulated orientation took about 0.14 seconds on this Windows
+With blade geometry the median distance to the wire annotations was 2.27
+pixels, down from the previous 3.09. The median cold
+fit plus simulated orientation took about 0.15 seconds on this Windows
 workstation, excluding camera acquisition, operator time and saving. These measurements
 describe agreement on this rig. They cannot establish absolute tip accuracy.
 Independent rigs, labeled dart contacts, held-out sector experiments, live

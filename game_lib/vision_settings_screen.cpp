@@ -503,7 +503,7 @@ void GameManager::renderSettings()
              panelX + 62.0f, panelY + 104.0f, {160, 160, 170}, rowFontId);
         if(!detection.empty())
         {
-            text(detection, panelX + 62.0f, panelY + 150.0f, {130, 130, 140}, rowFontId);
+            text(detection.substr(0,detection.find('|')), panelX + 62.0f, panelY + 150.0f, {130, 130, 140}, rowFontId);
         }
     }
 

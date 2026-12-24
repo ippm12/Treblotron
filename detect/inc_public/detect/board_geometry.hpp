@@ -23,6 +23,8 @@ struct Model
     Point forward(Point raw, double scale=290) const;
     Point source(Point q, double scale=290) const;
     void validate() const;
+    // Padded 896 field. Each output pixel stores a native camera coordinate.
+    cv::Mat locatorMap() const;
     cv::Mat map(double scale=290, cv::Mat* footprint=nullptr) const;
 };
 using Models = std::array<Model,3>;

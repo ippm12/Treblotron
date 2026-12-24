@@ -78,7 +78,7 @@ your own measurements and descriptions before admission.
 
 For an existing DartLens wire calibration, fill each landmarks array with five
 independently measured raw pixel pairs `[x,y]`, starting at the bull, then
-the outer edge of double at the centerlines of 20, 6, 3 and 11. The origin is
+the outer double blade apex at the centerlines of 20, 6, 3 and 11. The origin is
 the top left pixel center. The app snapshots the current wire H720 and points
 and uses lens `none`. It never infers landmarks from the transform.
 
@@ -92,7 +92,8 @@ Independent landmarks are always required. See [geometry](board-alignment.md).
 
 You can supply one complete capture v1 calibration object per camera
 in that map. Include camera, method, landmarks, H720, lens, K and D. Use a
-3 × 3 row-major H720 mapping to bull (360,360) and double radius 290. For
+3 × 3 row-major H720 mapping to bull (360,360) and outer double blade apex
+radius 291.714 px at projection scale 290. For
 lens `none`, use null K and empty D. For `opencv`, supply the corresponding
 3 × 3 K, five distortion coefficients and H720 for undistorted native points.
 The app checks the measured residuals, ring coverage and round trip. It does

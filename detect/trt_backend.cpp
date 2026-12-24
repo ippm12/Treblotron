@@ -406,10 +406,28 @@ namespace
             size_t outputFloats(size_t i) const override
             { return i < m_outputs.size() ? m_outputs[i].floats : 0; }
 
+            void deviceOutputsOnly(bool enable) override { m_deviceOnly = enable; }
+            void restoreHostInput(size_t i) override { m_inputs.at(i).resident = false; }
+
+            bool stageFeature(size_t dst, const Model& encoder, size_t src) override
+            {
+                const auto* enc = dynamic_cast<const TrtModel*>(&encoder);
+                if(!enc || !inputFloats(dst) || inputFloats(dst) != enc->outputFloats(src)) return false;
+                auto& binding = m_inputs[dst];
+                // The encoder has completed. Queue the copy on the decoder stream,
+                // so both live and accepted features stay resident between frames.
+                if(cudaMemcpyAsync(binding.device.ptr, enc->m_outputs[src].device.ptr,
+                                   binding.floats*sizeof(float), cudaMemcpyDeviceToDevice,
+                                   m_stream) != cudaSuccess) return false;
+                binding.resident = true;
+                return true;
+            }
+
             bool submit() override
             {
                 for(Binding& b : m_inputs)
                 {
+                    if(b.resident) continue;
                     if(cudaMemcpyAsync(b.device.ptr, b.host.ptr, b.floats * sizeof(float),
                                        cudaMemcpyHostToDevice, m_stream) != cudaSuccess)
                     {
@@ -424,6 +442,7 @@ namespace
                     return false;
                 }
 
+                if(m_deviceOnly) return true;
                 for(Binding& b : m_outputs)
                 {
                     if(cudaMemcpyAsync(b.host.ptr, b.device.ptr, b.floats * sizeof(float),
@@ -452,11 +471,13 @@ namespace
                 CudaBuffer   device;
                 PinnedBuffer host;
                 size_t       floats = 0;
+                bool         resident = false;
             };
 
             std::unique_ptr<nvinfer1::ICudaEngine>       m_engine;
             std::unique_ptr<nvinfer1::IExecutionContext> m_context;
             cudaStream_t                                 m_stream = nullptr;
+            bool m_deviceOnly = false;
             std::vector<Binding>                         m_inputs;
             std::vector<Binding>                         m_outputs;
     };
@@ -507,8 +528,8 @@ namespace
                     }
                     LOG_ERROR(DETECT_LOG_ID,
                         "No compatible verified engine for {}. In its bundle directory run "
-                        "python3 engines.py build --precision fp16, then verify --precision fp16. "
-                        "Build and verify int8 to enable it. Startup does not compile these models.", spec.onnxPath);
+                        "python3 engines.py build (legacy also requires python3 engines.py verify). "
+                        "Startup does not compile dart models.", spec.onnxPath);
                     return nullptr;
                 }
                 bool fromCache = false;

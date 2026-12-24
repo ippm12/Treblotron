@@ -107,4 +107,6 @@ Status runServerReplay(const DartServerConfig& config,
                        const std::string& captureDir,
                        const std::string& calibrationPath);
 
+// Replay entire temporal sequences with per-visit calibration and no labels.
+Status runVisitReplay(const DartServerConfig& config, const std::string& input);
 #endif // SERVER_HPP

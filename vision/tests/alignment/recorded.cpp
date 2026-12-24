@@ -1,3 +1,4 @@
+#include "dart/dart_board_geometry.hpp"
 #include "vision/board_alignment.hpp"
 #include <opencv2/imgcodecs.hpp>
 #include <json/json.h>
@@ -59,7 +60,8 @@ int main(int argc,char** argv)
                 for(int j=0; j<40; ++j)
                 {
                     double a=(279+18*j)*CV_PI/180;
-                    Point q=center+290*(j<20 ? .629 : 1.)*Point(cos(a),sin(a));
+                    namespace T = DartBoardGeometry::Template;
+                    Point q=center+T::SCALE_PX*(j<20 ? T::TRIPLE_OUTER : T::DOUBLE_OUTER)*Point(cos(a),sin(a));
                     errors.push_back(cv::norm(f.model.forward({pts[j][0].asDouble(),pts[j][1].asDouble()})-q));
                 }
                 wires.push_back(median(errors));

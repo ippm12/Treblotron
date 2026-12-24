@@ -1,52 +1,43 @@
 # Screenshots and clips for the README
 
-## Generated — do not edit by hand
+## Temporal detector diagrams
 
-| file | what it shows |
-|---|---|
-| `pipeline-segmentation.jpg` | a camera frame through `dart_seg_unet` to a masked, warped board |
-| `tip-flare.jpg` | four 5× tip crops: the mask ends in a rounded cap wider than the steel |
-| `why-three-cameras.jpg` | three warped views added together, meeting only at the tip |
-| `occlusion.jpg` | one dart cut in two by an earlier one in one view, whole in another |
-| `architecture-detector.jpg` | the three camera streams, the funnel, and where the conditioning enters |
-| `autoregressive-loop.jpg` | one real turn, one pass per throw |
-| `frozen-frame.jpg` | why replaying a still frame stops after one dart |
+Run the following from the repository root with Python 3.10 or later, NumPy,
+OpenCV, ONNX Runtime and Pillow. The diagram script uses the first visit in
+the bundled `temporal_v1/reference.npz`. It needs no training checkout, GPU
+or camera connection.
 
-All seven come from `scripts/make_model_figures.py`, which runs the shipped
-ONNX models over real labelled frames — every thumbnail is genuine model output
-rather than an illustration. Re-run it after a model re-export. Edits made
-directly to the images are overwritten, and until then they quietly disagree
-with the model.
-
-**They carry labels, not prose.** A caption, a tensor shape or a readout only
-means anything next to the thing it points at, so it stays in the image;
-explanation reflows and belongs in the README. That is not only tidiness — a
-figure 1400 px wide with 10 px prose renders at about 350 px on a phone, which
-turns the text into two and a half pixels of grey. It also let several figures
-lose a third of their width, so what remains renders larger. Some are split for
-the same reason: two arguments in one image force the README to say both before
-showing either.
-
-The script lays each figure out as SVG, rasterises it through headless Chrome
-at 2× and downsamples to 1.4× before encoding JPEG. Supersampling is what keeps
-the 9 px labels legible; going straight to 1.4× renders them mushy.
-
-Thumbnails come from `scripts/make_figure_assets.py`, which needs a
-DartModelTraining checkout for the frames, board transforms and tip labels:
-
+```sh
+python scripts/temporal_figures.py
 ```
+
+| Figure | What it shows |
+|---|---|
+| [Temporal segmenter](temporal-segmenter.png) | Live and cached features, prior masks and the predicted new dart for camera 1 on throw 3. |
+| [Three-camera locator](temporal-locator.png) | Masked RGB, per-view masks, saved tips, camera fusion and the shared contact heatmap for the same throw. |
+| [Detection loop](temporal-loop.jpg) | Reference changes, mask predictions, contact heatmaps and event logits for three throws and the last repeat. |
+
+The script checks the bundle hashes, runs the FP32 graphs and feeds accepted
+predictions back into the next step. The saved decisions are a check on the
+replay. No labels are fed into the models. It displays the soft masks in
+grayscale and the heatmap in yellow over an aligned view. The saved tip maps
+are enlarged for readability. The diagrams use selected skip connections and
+schematic block sizes. Check dimensions and routing after changing the graphs.
+
+## Camera geometry examples
+
+The existing [three-view overlay](why-three-cameras.jpg) and
+[occlusion example](occlusion.jpg) illustrate the camera geometry with
+stored silhouettes. The [tip crops](tip-flare.jpg) are a historical training
+illustration. These use the earlier DartModelTraining checkout.
+
+```sh
 python scripts/make_figure_assets.py --training-repo ../DartModelTraining
 python scripts/make_model_figures.py
 ```
 
-Assets land in `build/figassets/` by default; override with `$DARTMODELTRAINING`,
-`--out`, or `$TREBLOTRON_FIGASSETS` for the second script. Neither script has any
-path baked into it.
-
-The loop figure is three captures of one real turn, found by nesting tips across
-frames (the board drifts ~0.5 px between throws). Its conditioning is built by
-differencing the segmenter between those frames, which is what the runtime does
-— no per-dart label is used as model input anywhere in these figures.
+The second command uses headless Chrome or Edge. Legacy architecture figures
+stay with the intermediate assets under `build/figassets/` by default.
 
 ## Captures
 

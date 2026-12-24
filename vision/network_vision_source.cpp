@@ -278,9 +278,8 @@ bool NetworkVisionSource::runSession()
     bool previousBoardClear = true;
     auto lastHeard  = std::chrono::steady_clock::now();
 
-    // Sends the newest captures, but only once at least one camera has produced
-    // a frame we have not already forwarded — a duplicate costs full bandwidth
-    // and tells the detector nothing it doesn't already know.
+    // A full rig must contribute three fresh views to each confirmation.
+    // Keep partial-camera legacy operation available.
     auto sendFramesIfFresh = [&]() -> bool
     {
         const uint32_t camCount = getCameraCount();
@@ -288,7 +287,8 @@ bool NetworkVisionSource::runSession()
         bool fresh = false;
         for(uint32_t cam = 0; cam < camCount && cam < EXPECTED_CAMERA_COUNT; cam++)
         {
-            if(getCameraFrameSequence(cam) != lastSeq[cam]) { fresh = true; break; }
+            if(getCameraFrameSequence(cam) != lastSeq[cam]) fresh=true;
+            else if(camCount>=EXPECTED_CAMERA_COUNT) return false;
         }
         if(!fresh) return false;
 

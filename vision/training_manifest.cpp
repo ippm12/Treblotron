@@ -1,3 +1,4 @@
+#include "dart/dart_board_geometry.hpp"
 #include "training_manifest.hpp"
 #include "treblotron_version.hpp"
 #include <opencv2/calib3d.hpp>
@@ -79,12 +80,13 @@ bool validGeometry(const Value& c)
             if(!p.isArray() || p.size()!=2) return false;
             points.emplace_back(number(p[0]),number(p[1]));
         }
-        if(!check(points,{{360,360},{360,70},{650,360},{360,650},{70,360}},6)) return false;
+        constexpr double r = DartBoardGeometry::Template::DOUBLE_OUTER_PX;
+        if(!check(points,{{360,360},{360,360-r},{360+r,360},{360,360+r},{360-r,360}},6)) return false;
         Points ring, pixels;
         for(int i=0; i<180; ++i)
         {
             double a = i*2*CV_PI/179;
-            ring.emplace_back(360+290*std::sin(a),360+290*std::cos(a));
+            ring.emplace_back(360+r*std::sin(a),360+r*std::cos(a));
         }
         cv::perspectiveTransform(ring,pixels,inv);
         if(lens)

@@ -615,6 +615,14 @@ if(_treblotron_needs_backend)
         detect/models/regnetx_fast/multicam_unet_ar_heatmap_only.cond.json
         detect/models/regnetx_fast/dart_seg_unet.onnx
         detect/models/regnetx_fast/manifest.json
+        detect/models/temporal_v1/export.json
+        detect/models/temporal_v1/origin.json
+        detect/models/temporal_v1/encoder.fp32.onnx
+        detect/models/temporal_v1/decoder.fp32.onnx
+        detect/models/temporal_v1/locator.fp32.onnx
+        detect/models/temporal_v1/encoder.trt-qdq.onnx
+        detect/models/temporal_v1/decoder.trt-qdq.onnx
+        detect/models/temporal_v1/locator.trt-qdq.onnx
         detect/models/palm_detection/blazepalm.onnx
         detect/models/palm_detection/hand_landmark.onnx
     )
@@ -624,6 +632,8 @@ if(_treblotron_needs_backend)
         # are device-specific and remain ignored by Git; rebuilding stages any
         # locally generated plans and their verification receipts together.
         list(APPEND _treblotron_onnx_assets
+            detect/models/temporal_v1/engines.py
+            detect/models/temporal_v1/reference.npz
             detect/models/regnetx_fast/engines.py
             detect/models/regnetx_fast/prepare_onnx.py
             detect/models/regnetx_fast/requirements-export.txt
@@ -636,6 +646,8 @@ if(_treblotron_needs_backend)
             detect/models/regnetx_fast/fallback/dart_seg_unet_mobilenet_qat.onnx)
         file(GLOB _treblotron_verified_plans CONFIGURE_DEPENDS
             RELATIVE "${PROJECT_SOURCE_DIR}"
+            "${PROJECT_SOURCE_DIR}/detect/models/temporal_v1/engines/*.plan"
+            "${PROJECT_SOURCE_DIR}/detect/models/temporal_v1/engines/*.verified"
             "${PROJECT_SOURCE_DIR}/detect/models/regnetx_fast/engines/*.plan"
             "${PROJECT_SOURCE_DIR}/detect/models/regnetx_fast/engines/*.verified")
         list(APPEND _treblotron_onnx_assets ${_treblotron_verified_plans})

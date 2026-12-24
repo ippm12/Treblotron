@@ -154,6 +154,9 @@ void LocalVisionSource::inferenceLoop()
     auto settings = getVisionSettings();
     bool trainingMode = false;
     auto calibration = calibrationGeneration();
+    const bool temporal=m_detector.usesTemporalModel();
+    auto lastComplete=std::chrono::steady_clock::now();
+    bool stale=false;
 
     const float* segPlanes[EXPECTED_CAMERA_COUNT] = {};
 
@@ -196,8 +199,9 @@ void LocalVisionSource::inferenceLoop()
             uint64_t frameSequence = 0;
             if(!getInferenceCameraFrame(i, rawMats[i], segStorage[i], frameSequence)) continue;
             segPlanes[i] = segStorage[i].empty() ? nullptr : segStorage[i].ptr<float>();
-            if(manual)
+            if(manual || temporal)
             {
+                if(!manual && !isCameraCalibrated(i)) continue;
                 sequences[i] = frameSequence;
                 continue;
             }
@@ -207,7 +211,7 @@ void LocalVisionSource::inferenceLoop()
             lastSequences[i] = frameSequence;
         }
 
-        if(manual)
+        if(manual || temporal)
         {
             // Palm inference rotates through the views. Never confirm a
             // cached exposure again just because another camera advanced.
@@ -216,12 +220,26 @@ void LocalVisionSource::inferenceLoop()
                 if(sequences[i] == lastSequences[i]) allFresh = false;
             if(!allFresh)
             {
+                if(temporal && !manual && !stale &&
+                   std::chrono::steady_clock::now()-lastComplete>std::chrono::seconds(1))
+                {
+                    stale=true;
+                    m_detector.interruptStream();
+                    std::lock_guard lock(m_statusMutex);
+                    m_detectionStatus="Waiting for three fresh calibrated cameras";
+                }
                 std::this_thread::sleep_for(std::chrono::milliseconds(3));
                 continue;
             }
+            lastComplete=std::chrono::steady_clock::now();
+            stale=false;
             lastSequences = sequences;
-            if(m_detector.observePickup(rawMats)) m_detections.publish({}, true);
-            continue;
+            if(manual)
+            {
+                if(m_detector.observePickup(rawMats)) m_detections.publish({}, true);
+                continue;
+            }
+            fresh=true;
         }
         if(!fresh)
         {
@@ -232,7 +250,13 @@ void LocalVisionSource::inferenceLoop()
 
         const bool wantPreview = previewEnabled();
         const bool ran = m_detector.run(rawMats, segPlanes, result);
-        if(!ran || revision!=calibrationGeneration()) continue;
+        if(revision!=calibrationGeneration()) continue;
+        if(!ran)
+        {
+            std::lock_guard lock(m_statusMutex);
+            m_detectionStatus="Detector unavailable";
+            continue;
+        }
         ++sequence;
         const bool autoSave = settings.captureOnDetect && !result.newDarts.empty();
         std::shared_ptr<InferenceCapture> original;

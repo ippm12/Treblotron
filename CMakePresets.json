@@ -71,7 +71,7 @@
       "name": "app-local-jetson",
       "inherits": "base",
       "displayName": "App — local TensorRT inference (Jetson Orin) [EXPERIMENTAL]",
-      "description": "TensorRT 11.x with explicit INT8/FP16 ONNX. Build and verify detect/models/regnetx_fast engines before launching; see that bundle's README. Live camera/UI deployment is experimental.",
+      "description": "TensorRT 11.x with explicit temporal INT8 models. Build verified engines in detect/models/temporal_v1 before compiling. See docs/temporal-detector.md for setup and rollback.",
       "cacheVariables": {
         "TREBLOTRON_BUILD_APP": "ON",
         "TREBLOTRON_BUILD_SERVER": "OFF",

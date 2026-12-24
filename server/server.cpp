@@ -17,6 +17,8 @@
  */
 
 #include "server/server.hpp"
+#include "dart/dart_board_geometry.hpp"
+#include <cstdio>
 #include "detect/inference_capture.hpp"
 #include <deque>
 #include "detect/wire_calibration.hpp"
@@ -217,7 +219,7 @@ namespace
         constexpr double PI = 3.14159265358979323846;
         constexpr float  WIRE_START_ANGLE_DEG = 279.0f;
         constexpr float  SEGMENT_ANGLE_DEG    = 18.0f;
-        constexpr float  RING_RATIOS[2]       = {0.629f, 1.000f};
+        constexpr float  RING_RATIOS[2]       = {WIRE_TRIPLE_RADIUS_RATIO, 1.000f};
         constexpr uint32_t POINTS_PER_RING    = WIRE_POINTS_PER_CAMERA / 2;
         constexpr float  CX = 640.0f, CY = 360.0f, R = 300.0f;
 
@@ -640,6 +642,7 @@ namespace
         // the grace window deliberately keeps them: a Wi-Fi blip mid-turn
         // shouldn't cost the player darts they already threw.
         if(!resume) f_detector.reset();
+        else f_detector.interruptStream();
 
         // Back to the command-line defaults for every new session. The client
         // states its own preferences within a millisecond or two of here, but
@@ -952,8 +955,9 @@ Status runServerSelfTest(const DartServerConfig& config)
     }
 
     DartDetectorResult result;
-    constexpr int SELFTEST_CYCLES = 3;
+    constexpr int SELFTEST_CYCLES = 6;
     bool ran = false;
+    bool completedInference = false;
     int64_t lastMs = 0;
 
     for(int i = 0; i < SELFTEST_CYCLES; i++)
@@ -963,10 +967,11 @@ Status runServerSelfTest(const DartServerConfig& config)
         lastMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - t0).count();
         if(!ran) break;
+        completedInference |= result.status.find("Detector loop")!=std::string::npos;
         LOG_INFO(SERVER_LOG_ID, "selftest: cycle {} took {} ms — {}", i + 1, lastMs, result.status);
     }
 
-    if(!ran)
+    if(!ran || !completedInference)
     {
         LOG_CRITICAL(SERVER_LOG_ID, "selftest FAILED: the pipeline did not complete a cycle");
         f_detector.shutdown();
@@ -975,13 +980,91 @@ Status runServerSelfTest(const DartServerConfig& config)
     }
 
     LOG_INFO(SERVER_LOG_ID,
-             "selftest PASSED — {} ms/cycle steady state (~{:.1f} Hz)",
-             lastMs, lastMs > 0 ? 1000.0 / static_cast<double>(lastMs) : 0.0);
+             "selftest PASSED — last synthetic cycle {} ms", lastMs);
     f_detector.shutdown();
     shutdownWireCalibration();
     return STATUS_OK;
 }
 
+
+Status runVisitReplay(const DartServerConfig& config, const std::string& input)
+{
+    std::ifstream in(input);
+    std::string version;
+    int visits=0;
+    if(!(in>>version>>visits) || version!="TEMPORAL_V1" || visits<1) return STATUS_ERROR_GENERIC;
+    f_config=config;
+    auto cfg=detectorConfig();
+    cfg.enableHandFilter=false;
+    // Captures contain stable exposures only. Each is a fresh observation.
+    cfg.tuning.confirmHoldMs=0;
+    std::atomic<bool> abort{false};
+    if(IS_STATUS_NOT_OK(f_detector.build(cfg,{},abort))) return STATUS_ERROR_GENERIC;
+    initializeWireCalibration();
+    bool ok=true;
+    try
+    {
+        for(int v=0;v<visits;++v)
+        {
+            int frames=0;
+            in>>frames;
+            board::Models rig;
+            for(auto& m:rig)
+            {
+                for(auto& x:m.A.val) in>>x;
+                in>>m.k;
+            }
+            if(!in || frames<2) throw std::runtime_error("Invalid visit");
+            activateBoardAlignment(rig,board::prepare(rig));
+            f_detector.reset();
+            for(int i=0;i<frames;++i)
+            {
+                CameraImages images;
+                std::string id,path;
+                in>>id;
+                for(auto& frame:images)
+                {
+                    if(!(in>>std::quoted(path))) throw std::runtime_error("Missing path");
+                    auto bgr=cv::imread(path,cv::IMREAD_COLOR);
+                    if(bgr.size()!=cv::Size(1280,720)) throw std::runtime_error("Bad camera image");
+                    cv::cvtColor(bgr,frame,cv::COLOR_BGR2RGB);
+                }
+                DartDetectorResult result;
+                const auto start=std::chrono::steady_clock::now();
+                if(!f_detector.run(images,nullptr,result)) throw std::runtime_error("Inference failed at "+id);
+                const auto ms=std::chrono::duration<double,std::milli>(
+                    std::chrono::steady_clock::now()-start).count();
+                if(i==0 && result.status!="Empty reference saved")
+                    throw std::runtime_error("Need temporal detector and empty frame");
+                double x=0,y=0;
+                if(!result.newDarts.empty())
+                {
+                    const auto& d=result.newDarts.front();
+                    const double r=d.normalizedRadius*DartBoardGeometry::Template::DOUBLE_OUTER_PX;
+                    x=360+r*std::cos(d.angle*CV_PI/180);
+                    y=360+r*std::sin(d.angle*CV_PI/180);
+                }
+                std::printf("VISIT %s %zu %.6f %.6f %.3f\n",id.c_str(),result.newDarts.size(),x,y,ms);
+                if(i>0)
+                {
+                    DartPreview preview;
+                    if(!f_detector.makePreview(images,i,i%3,preview) || preview.heat.empty())
+                        throw std::runtime_error("Missing debug preview");
+                }
+            }
+        }
+        std::string extra;
+        if(in>>extra) throw std::runtime_error("Unexpected trailing data");
+    }
+    catch(const std::exception& e)
+    {
+        LOG_ERROR(SERVER_LOG_ID,"Visit replay failed: {}",e.what());
+        ok=false;
+    }
+    f_detector.shutdown();
+    shutdownWireCalibration();
+    return ok ? STATUS_OK : STATUS_ERROR_GENERIC;
+}
 
 Status runServerReplay(const DartServerConfig& config,
                        const std::string& captureDir,

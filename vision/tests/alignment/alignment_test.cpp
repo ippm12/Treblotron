@@ -1,3 +1,5 @@
+#include "dart/dart_board_geometry.hpp"
+#include "dart/dart_defs.hpp"
 #include "vision/board_alignment.hpp"
 #include "detect/inference_capture.hpp"
 #include "alignment_screen.hpp"
@@ -15,6 +17,7 @@
 #include <iostream>
 
 using namespace alignment;
+namespace T = DartBoardGeometry::Template;
 namespace fs = std::filesystem;
 
 static void rejects(auto action)
@@ -27,6 +30,14 @@ static void rejects(auto action)
 
 static void geometry()
 {
+    // Independent probes just beyond each old edge, in the saved 720 grid.
+    auto ring=[](double px){return polarToRing(float(px/T::DOUBLE_OUTER_PX));};
+    assert(ring(167)==DartRing::InnerSingle && ring(168)==DartRing::Triple);
+    assert(ring(184)==DartRing::Triple && ring(185)==DartRing::OuterSingle);
+    assert(ring(274)==DartRing::OuterSingle && ring(275)==DartRing::Double);
+    assert(ring(291)==DartRing::Double && !ring(292));
+    assert(polarToRing(1.0f)==DartRing::Double);
+    assert(std::abs(T::DOUBLE_OUTER_PX-291.71441176)<1e-6);
     Model model{Matrix(640./290,0,0, 0,640./290,0, 0,0,1),0};
     assert(cv::norm(model.forward({640,70})-Point(360,70))<1e-6);
     assert(cv::norm(model.forward({640,70},256)-Point(360,104))<1e-6);
@@ -75,8 +86,8 @@ static Images boards(int dx=0, int turns=0)
         Point d=Point(x,y)-center;
         double r=cv::norm(d)/256;
         int j=cvRound((atan2(d.y,d.x)+CV_PI/2)*10/CV_PI);
-        if(r<=1) image.at<cv::Vec3b>(y,x)=r<.037 ? red : r<.094 ? green :
-            (r>.953 || (r>.582 && r<.629)) ? (j%2 ? green : red) :
+        if(r<=T::DOUBLE_OUTER) image.at<cv::Vec3b>(y,x)=r<T::BULL_INNER ? red : r<T::BULL_OUTER ? green :
+            (r>T::DOUBLE_INNER || (r>T::TRIPLE_INNER && r<T::TRIPLE_OUTER)) ? (j%2 ? green : red) :
             (j%2 ? cv::Vec3b(196,196,196) : cv::Vec3b(28,28,28));
     }
     for(int j=0;j<20;++j)
@@ -101,7 +112,7 @@ static void legacy(const Rig& rig)
     for(unsigned i=0;i<40;++i)
     {
         double a=(279+18*i)*CV_PI/180;
-        Point p=origin+256*(i<20 ? .629 : 1)*Point(cos(a),sin(a));
+        Point p=origin+256*(i<20 ? T::TRIPLE_OUTER : T::DOUBLE_OUTER)*Point(cos(a),sin(a));
         addWirePoint(0,float(p.x),float(p.y));
     }
     double h[9];

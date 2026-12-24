@@ -330,6 +330,19 @@ void VisionDebugScreen::render()
     // any segment color or heatmap intensity behind it.
     {
         std::string status = getVisionDetectionStatus();
+        const auto split=status.find('|');
+        // Keep the processing time independent of both render FPS and camera cadence.
+        auto timing=std::make_shared<RenderText>();
+        timing->m_text=split==std::string::npos ? "Detector loop    waiting for live inference"
+                                               : status.substr(split+1);
+        timing->m_fontId=m_bodyFontId;
+        timing->m_color={104,236,213};
+        timing->m_scaleX=timing->m_scaleY=1.12f;
+        timing->m_x=600;
+        timing->m_y=TITLE_Y-4;
+        timing->m_z=BASE_Z;
+        renderQueueAdd(fid,timing);
+        if(split!=std::string::npos) status.resize(split);
         if(!status.empty())
         {
             Color color = {180, 180, 190};
@@ -479,9 +492,9 @@ void VisionDebugScreen::render()
         text->m_color = {200, 200, 210};
         text->m_fontId = m_bodyFontId;
         text->m_scaleX = text->m_scaleY = 1.0f;
-        // Keep the readout in the title row, above the shared game bar.
-        text->m_x = 620.0f;
-        text->m_y = TITLE_Y + 20.0f;
+        // Secondary rates sit below the detector timer.
+        text->m_x = 600.0f;
+        text->m_y = TITLE_Y + 38.0f;
         text->m_z = BASE_Z;
         renderQueueAdd(fid, text);
     }

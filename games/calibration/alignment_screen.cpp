@@ -1,3 +1,4 @@
+#include "dart/dart_board_geometry.hpp"
 #include "alignment_screen.hpp"
 #include "calibration.hpp"
 #include "detect/inference_capture.hpp"
@@ -137,13 +138,16 @@ void AlignmentScreen::display()
     {
         cv::Mat overlay=picture.clone();
         const cv::Scalar guide(245,230,0);
-        for(double r : {.037,.094,.582,.629,.953,1.})
-            cv::circle(overlay,{360,360},cvRound(256*r),guide,1,cv::LINE_AA);
+        namespace T = DartBoardGeometry::Template;
+        for(double r : {T::BULL_INNER,T::BULL_OUTER,T::TRIPLE_INNER,T::TRIPLE_OUTER,
+                        T::DOUBLE_INNER,T::DOUBLE_OUTER})
+            cv::circle(overlay,{360*16,360*16},cvRound(256*r*16),guide,1,cv::LINE_AA,4);
         for(int j=0;j<20;++j)
         {
             double a=(279+18*j)*CV_PI/180;
             board::Point unit(cos(a),sin(a));
-            cv::line(overlay,board::center+24*unit,board::center+256*unit,guide,1,cv::LINE_AA);
+            cv::line(overlay,board::center+256*T::BULL_OUTER*unit,
+                     board::center+256*T::DOUBLE_OUTER*unit,guide,1,cv::LINE_AA);
         }
         cv::addWeighted(overlay,.75,picture,.25,0,picture);
     }

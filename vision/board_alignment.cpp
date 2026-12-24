@@ -1,3 +1,4 @@
+#include "dart/dart_board_geometry.hpp"
 #include "vision/board_alignment.hpp"
 #include <opencv2/imgproc.hpp>
 #include <algorithm>
@@ -7,6 +8,7 @@
 
 namespace alignment
 {
+namespace T = DartBoardGeometry::Template;
 namespace
 {
 constexpr double deg = CV_PI / 180;
@@ -105,10 +107,16 @@ Matrix initial(const cv::Mat& raw)
     for(double s : {.6,.625,.65,.94,.97,1.,1.03})
     {
         Matrix scaled = Matrix(s,0,0, 0,s,0, 0,0,1)*P;
-        auto colors = circles(raw,scaled.inv(),{.605,.976},720);
+        // A single sample can sit inside a 10 mm band at several scales.
+        // Probe both flanks so a scale near the edge loses to a centred fit.
+        constexpr double flank = .65*T::HALF_BAND;
+        auto colors = circles(raw,scaled.inv(),
+            {T::TRIPLE_CENTRE-flank,T::TRIPLE_CENTRE,T::TRIPLE_CENTRE+flank,
+             T::DOUBLE_CENTRE-flank,T::DOUBLE_CENTRE,T::DOUBLE_CENTRE+flank},720);
         double score = 0;
         for(auto p : cv::Mat_<cv::Vec3b>(colors))
             score += std::clamp(std::abs(p[2]-p[1])-13,0,55);
+        score /= 3; // same two-ring contrast threshold
         if(score>high) { high=score; best=scaled; }
     }
     require(high>1440*6,"Colored rings too weak");
@@ -157,7 +165,7 @@ std::vector<Observation> measure(const cv::Mat& image)
                     const double a=(279+18*j)*deg;
                     add(r,a,(j%2 ? -1 : 1)*Point(-sin(a),cos(a)));
                 }
-            for(double r : {145*(.582+.629),145*(.953+1.)})
+            for(double r : {T::SCALE_PX*T::TRIPLE_CENTRE,T::SCALE_PX*T::DOUBLE_CENTRE})
                 for(int j=0; j<20; ++j)
                     for(int offset : {-5,-2,2,5})
                     {
@@ -434,7 +442,7 @@ static double movement(const Model& previous, const Model& current)
     double maximum=0;
     for(int j=0; j<20; ++j)
     {
-        Point q=center+290*direction(j*18*deg);
+        Point q=center+T::DOUBLE_OUTER_PX*direction(j*18*deg);
         maximum=std::max(maximum,cv::norm(current.forward(previous.source(q))-q));
     }
     return maximum;

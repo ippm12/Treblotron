@@ -24,6 +24,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
@@ -350,6 +351,14 @@ static void captureLoop(CameraSlot* slot)
 #ifdef TREBLOTRON_HAVE_LOCAL_INFERENCE
     // Reused scratch for the seg-input pipeline. resizedSeg is 360x640 RGB8;
     // segPlane is the 1×(3*360*640) CV_32F NCHW blob blobFromImage writes.
+    // The temporal encoder consumes raw RGB. Avoid resizing and copying a
+    // second, unused 640x360 tensor on every exposure.
+#ifdef TREBLOTRON_INFER_CPU
+    const bool legacySeg=true;
+#else
+    const char* selected=std::getenv("TREBLOTRON_DETECTOR");
+    const bool legacySeg=selected && std::strcmp(selected,"legacy")==0;
+#endif
     cv::Mat resizedSeg;
     cv::Mat segPlane;
 #endif
@@ -453,6 +462,7 @@ static void captureLoop(CameraSlot* slot)
             // (1, 3, 360, 640) with SIMD-vectorized internals — vastly faster
             // than the per-pixel scalar loop the inference thread used to run
             // for all 3 cameras serially.
+            if(legacySeg)
             {
                 VISION_PROFILE_SCOPE(slot->timings, "segPlane");
                 cv::resize(rgb, resizedSeg, cv::Size(640, 360), 0, 0, cv::INTER_LINEAR);
@@ -486,7 +496,7 @@ static void captureLoop(CameraSlot* slot)
                 // segPlane is exclusive-owned by this thread; clone before
                 // publishing so the next iteration's blobFromImage doesn't
                 // race a reader that's still mid-memcpy.
-                slot->latestSegPlane = segPlane.clone();
+                if(legacySeg) slot->latestSegPlane = segPlane.clone();
 #endif
                 slot->frameSeq.fetch_add(1, std::memory_order_release);
             }

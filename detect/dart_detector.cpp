@@ -10,6 +10,7 @@
  */
 
 #include "collection_state.hpp"
+#include "temporal_pipeline.hpp"
 #include "heatmap_peak.hpp"
 #include "detect/dart_detector.hpp"
 #include "detect/wire_calibration.hpp"
@@ -108,7 +109,7 @@ namespace
 
     // Template-space geometry — shared with wire_calibration.cpp.
     constexpr float TEMPLATE_CENTER = 360.0f;
-    constexpr float BOARD_RADIUS_PX = 290.0f;
+    constexpr float BOARD_RADIUS_PX = float(DartBoardGeometry::Template::DOUBLE_OUTER_PX);
 
     // Heatmap → template scale (720 / 360 = 2).
     constexpr float HEATMAP_TO_TEMPLATE = static_cast<float>(INPUT_W) / OUTPUT_W;
@@ -451,6 +452,25 @@ struct DartDetector::Impl
     std::atomic<int> clearHoldMs  {DartTuning{}.clearHoldMs};
     std::atomic<int> handEnterMs  {DartTuning{}.handEnterMs};
 
+    std::unique_ptr<TemporalPipeline> temporal;
+    cv::Mat seedSample;
+    int quietFrames = 0;
+    std::array<double,100> loopTimes{};
+    size_t loops = 0;
+    std::string timing(std::chrono::steady_clock::time_point start)
+    {
+        const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+        loopTimes[loops++ % loopTimes.size()]=ms;
+        const auto n=std::min(loops,loopTimes.size());
+        auto samples=loopTimes;
+        std::sort(samples.begin(),samples.begin()+n);
+        char line[160];
+        std::snprintf(line,sizeof(line),"|%s   Detector loop   %.1f ms    p50 %.1f    p95 %.1f ms    n=%u",
+            temporal ? temporal->precision.c_str() : "Legacy", ms,
+            (samples[(n-1)/2]+samples[n/2])*.5,samples[(95*n+99)/100-1],unsigned(n));
+        return line;
+    }
+
     std::unique_ptr<InferenceBackend::Model> dart;
     std::unique_ptr<InferenceBackend::Model> seg;
     std::unique_ptr<InferenceBackend::Model> palm;
@@ -539,6 +559,7 @@ struct DartDetector::Impl
     float palmTop1 = 0.0f, palmTop2 = 0.0f, palmTop3 = 0.0f;
 
     // Per-camera scratch, recycled each cycle so we don't reallocate.
+    cv::Mat soft[N_CAMS];
     cv::Mat maskNative[N_CAMS];  // 1280x720 CV_8UC1 binary mask
     cv::Mat masked[N_CAMS];      // 1280x720 RGB8, raw masked by mask
     cv::Mat warped[N_CAMS];      // 720x720   RGB8, masked + warped
@@ -588,7 +609,16 @@ Status DartDetector::build(const DartDetectorConfig& config,
 
     // Checked before the backend is even created: a contract mismatch is not
     // something to discover after a multi-minute engine build.
-    if(!conditioningMatches(joinPath(config.modelDir, COND_JSON_REL)))
+    const char* choice=std::getenv("TREBLOTRON_DETECTOR");
+    const std::string mode=choice ? choice : "temporal";
+    if(mode!="legacy" && mode!="temporal" && mode!="int8") return STATUS_ERROR_GENERIC;
+#if defined(TREBLOTRON_INFER_CPU)
+    constexpr bool cpu=true;
+#else
+    constexpr bool cpu=false;
+#endif
+    if((cpu || mode=="legacy" || config.stillFrameConditioning) &&
+       !conditioningMatches(joinPath(config.modelDir, COND_JSON_REL)))
     {
         return STATUS_ERROR_GENERIC;
     }
@@ -626,42 +656,58 @@ Status DartDetector::build(const DartDetectorConfig& config,
         };
     };
 
-    // ---- Dart detector -------------------------------------------------
-    report(0.02f, "Loading dart detector");
+    if(mode!="legacy" && !config.stillFrameConditioning && !cpu)
     {
-        InferenceBackend::ModelSpec spec;
-        spec.onnxPath   = joinPath(config.modelDir, ONNX_REL);
-        spec.prebuiltPaths = {
-            joinPath(config.modelDir, "regnetx_fast/engines/ar.int8.plan"),
-            joinPath(config.modelDir, "regnetx_fast/engines/ar.fp16.plan"),
-        };
-        spec.inputs  = {{INPUT_NAME, {1, static_cast<int>(INPUT_C),
-                                      static_cast<int>(INPUT_H), static_cast<int>(INPUT_W)}}};
-        spec.outputs = {{OUT_HEATMAP, {1, static_cast<int>(OUTPUT_H), static_cast<int>(OUTPUT_W)}}};
-
-        m_impl->dart = m_impl->backend->load(spec, sub(0.02f, 0.42f, "Building dart detector"), abort);
-        if(!m_impl->dart) return STATUS_ERROR_GENERIC;
+        m_impl->temporal=std::make_unique<TemporalPipeline>();
+#ifdef TREBLOTRON_INFER_TENSORRT
+        constexpr bool useInt8=true;
+#else
+        const bool useInt8=mode=="int8";
+#endif
+        if(!m_impl->temporal->load(*m_impl->backend,joinPath(config.modelDir,"temporal_v1"),
+                                    useInt8,onProgress,abort)) return STATUS_ERROR_GENERIC;
+        LOG_INFO(DETECT_LOG_ID,"Temporal segmenter and locator {}",m_impl->temporal->precision);
     }
-    if(abort.load(std::memory_order_acquire)) return STATUS_ERROR_GENERIC;
-
-    // ---- Dart segmentation ---------------------------------------------
-    report(0.43f, "Loading dart segmentation");
+    else
     {
-        InferenceBackend::ModelSpec spec;
-        spec.onnxPath   = joinPath(config.modelDir, SEG_ONNX_REL);
-        spec.prebuiltPaths = {
-            joinPath(config.modelDir, "regnetx_fast/engines/seg.int8.plan"),
-            joinPath(config.modelDir, "regnetx_fast/engines/seg.fp16.plan"),
-        };
-        spec.inputs  = {{SEG_INPUT_NAME, {static_cast<int>(SEG_BATCH), static_cast<int>(SEG_C),
-                                          static_cast<int>(SEG_H), static_cast<int>(SEG_W)}}};
-        spec.outputs = {{SEG_OUTPUT_NAME, {static_cast<int>(SEG_BATCH), 1,
-                                           static_cast<int>(SEG_H), static_cast<int>(SEG_W)}}};
+        // ---- Dart detector -------------------------------------------------
+        report(0.02f, "Loading dart detector");
+        {
+            InferenceBackend::ModelSpec spec;
+            spec.onnxPath   = joinPath(config.modelDir, ONNX_REL);
+            spec.prebuiltPaths = {
+                joinPath(config.modelDir, "regnetx_fast/engines/ar.int8.plan"),
+                joinPath(config.modelDir, "regnetx_fast/engines/ar.fp16.plan"),
+            };
+            spec.inputs  = {{INPUT_NAME, {1, static_cast<int>(INPUT_C),
+                                          static_cast<int>(INPUT_H), static_cast<int>(INPUT_W)}}};
+            spec.outputs = {{OUT_HEATMAP, {1, static_cast<int>(OUTPUT_H), static_cast<int>(OUTPUT_W)}}};
 
-        m_impl->seg = m_impl->backend->load(spec, sub(0.43f, 0.60f, "Building dart segmentation"), abort);
-        if(!m_impl->seg) return STATUS_ERROR_GENERIC;
+            m_impl->dart = m_impl->backend->load(spec, sub(0.02f, 0.42f, "Building dart detector"), abort);
+            if(!m_impl->dart) return STATUS_ERROR_GENERIC;
+        }
+        if(abort.load(std::memory_order_acquire)) return STATUS_ERROR_GENERIC;
+
+        // ---- Dart segmentation ---------------------------------------------
+        report(0.43f, "Loading dart segmentation");
+        {
+            InferenceBackend::ModelSpec spec;
+            spec.onnxPath   = joinPath(config.modelDir, SEG_ONNX_REL);
+            spec.prebuiltPaths = {
+                joinPath(config.modelDir, "regnetx_fast/engines/seg.int8.plan"),
+                joinPath(config.modelDir, "regnetx_fast/engines/seg.fp16.plan"),
+            };
+            spec.inputs  = {{SEG_INPUT_NAME, {static_cast<int>(SEG_BATCH), static_cast<int>(SEG_C),
+                                              static_cast<int>(SEG_H), static_cast<int>(SEG_W)}}};
+            spec.outputs = {{SEG_OUTPUT_NAME, {static_cast<int>(SEG_BATCH), 1,
+                                               static_cast<int>(SEG_H), static_cast<int>(SEG_W)}}};
+
+            m_impl->seg = m_impl->backend->load(spec, sub(0.43f, 0.60f, "Building dart segmentation"), abort);
+            if(!m_impl->seg) return STATUS_ERROR_GENERIC;
+        }
+        if(abort.load(std::memory_order_acquire)) return STATUS_ERROR_GENERIC;
+
     }
-    if(abort.load(std::memory_order_acquire)) return STATUS_ERROR_GENERIC;
 
     if(config.enableHandFilter)
     {
@@ -738,6 +784,7 @@ std::string DartDetector::backendName() const
 void DartDetector::shutdown()
 {
     if(!m_impl) return;
+    m_impl->temporal.reset();
     m_impl->landmark.reset();
     m_impl->palm.reset();
     m_impl->seg.reset();
@@ -770,6 +817,15 @@ void DartDetector::reset()
     m_impl->candidates.clear();
     m_impl->clearConditioning();
     m_impl->collection = {};
+    m_impl->loops = 0;
+    m_impl->quietFrames = 0;
+    m_impl->seedSample.release();
+    for(auto& mask:m_impl->soft) mask.release();
+    if(m_impl->temporal) m_impl->temporal->reset();
+    {
+        std::lock_guard lock(m_impl->heatmapMutex);
+        m_impl->latestHeatmap.clear();
+    }
     for(uint32_t i = 0; i < N_CAMS; i++) m_impl->palmRecent[i] = false;
 }
 
@@ -786,6 +842,17 @@ bool DartDetector::observePickup(const std::array<cv::Mat, EXPECTED_CAMERA_COUNT
         m_impl->handEnterMs.load(), m_impl->clearHoldMs.load(), m_impl->confirmFrames.load())
         == DartCollectionState::Action::FinishedRemoving;
 }
+
+void DartDetector::interruptStream()
+{
+    m_impl->collection.interruptObservation();
+    m_impl->candidates.clear();
+    m_impl->quietFrames=0;
+    m_impl->loops=0;
+    for(auto& seen:m_impl->palmRecent) seen=false;
+}
+
+bool DartDetector::usesTemporalModel() const { return bool(m_impl->temporal); }
 
 bool DartDetector::isBoardClear() const
 {
@@ -811,7 +878,8 @@ bool DartDetector::makePreview(const std::array<cv::Mat, EXPECTED_CAMERA_COUNT>&
     for(unsigned offset = 0; offset < rawFrames.size(); ++offset)
     {
         const unsigned cam = (firstCamera + offset) % rawFrames.size();
-        if(rawFrames[cam].empty() || m_impl->warped[cam].empty()) continue;
+        if(rawFrames[cam].empty() || (m_impl->temporal ? m_impl->soft[cam].empty()
+                                                       : m_impl->warped[cam].empty())) continue;
         cv::Mat aligned;
         if(!warpCameraFrame(cam, rawFrames[cam], aligned)) continue;
         out.sequence = sequence;
@@ -822,7 +890,13 @@ bool DartDetector::makePreview(const std::array<cv::Mat, EXPECTED_CAMERA_COUNT>&
         cv::resize(rawFrames[cam], image, cameraSize, 0, 0, cv::INTER_AREA);
         out.rgb.assign(image.data, image.data + P::cameraPixels * 3);
         // Area reduction preserves narrow dart shafts in the small preview.
-        cv::resize(m_impl->maskNative[cam], mask, cameraSize, 0, 0, cv::INTER_AREA);
+        if(m_impl->temporal)
+        {
+            cv::Mat prob;
+            cv::resize(m_impl->soft[cam],prob,cameraSize,0,0,cv::INTER_LINEAR);
+            cv::compare(prob,.5,mask,cv::CMP_GE);
+        }
+        else cv::resize(m_impl->maskNative[cam], mask, cameraSize, 0, 0, cv::INTER_AREA);
         out.maskBits.assign(P::cameraPixels/8, 0);
         for(int i=0; i<P::cameraPixels; ++i)
             if(mask.data[i]) out.maskBits[i/8] |= 1u << (i%8);
@@ -865,15 +939,65 @@ bool DartDetector::run(const std::array<cv::Mat, EXPECTED_CAMERA_COUNT>& rawFram
                        const float* const segPlanes[EXPECTED_CAMERA_COUNT],
                        DartDetectorResult& out)
 {
+    const auto started=Impl::Clock::now();
     out.newDarts.clear();
+    out.status.clear();
     out.collected = false;
     auto unavailable = [&]() {
         m_impl->collection.interruptObservation();
         m_impl->candidates.clear();
+        m_impl->quietFrames=0;
         m_impl->lastCandidateStreak = 0;
         out.boardClear = isBoardClear();
         return false;
     };
+
+    if(auto* t=m_impl->temporal.get())
+    {
+        if(t->changed()) reset();
+        for(unsigned c=0;c<N_CAMS;++c)
+            if(rawFrames[c].empty() || !isCameraCalibrated(c))
+            {
+                m_impl->quietFrames=0;
+                return unavailable();
+            }
+        if(!t->seeded)
+        {
+            // Wait for a quiet pass over all three palm views. The operator
+            // must start/reset with a clear board. No stale dart may be scored
+            // before a reference has been captured.
+            const auto hand=m_impl->runPalmStage(rawFrames);
+            if(!hand) return unavailable();
+            cv::Mat sample(3*36,64,CV_8UC3);
+            for(int c=0;c<3;++c)
+                cv::resize(rawFrames[c],sample.rowRange(c*36,c*36+36),{64,36},0,0,cv::INTER_AREA);
+            if(*hand!=Impl::Hand::Absent) m_impl->quietFrames=0;
+            else if(m_impl->seedSample.empty() ||
+                    cv::norm(sample,m_impl->seedSample,cv::NORM_L1)>sample.total()*3*4)
+                m_impl->quietFrames=1;
+            else ++m_impl->quietFrames;
+            m_impl->seedSample=sample;
+            out.boardClear=false;
+            out.status="Waiting for a stable empty board";
+            if(m_impl->quietFrames >= (m_impl->config.enableHandFilter ? 3 : 1))
+            {
+                if(!t->encode(rawFrames) || !t->seed()) return unavailable();
+                out.boardClear=true;
+                out.status="Empty reference saved";
+            }
+            return true;
+        }
+        if(!t->encode(rawFrames) || !t->propose(m_impl->soft)) return unavailable();
+        const auto hand=m_impl->runPalmStage(rawFrames);
+        if(!t->locator->wait() || !hand || t->changed()) return unavailable();
+        const auto peak=findDartHeatmapPeak(t->locator->output(1),HEATMAP_FLOATS);
+        if(!peak.valid() || !std::isfinite(t->locator->output(0)[0])) return unavailable();
+        m_impl->decodeAndTrack(*hand,peak,out);
+        if(!t->seeded) return unavailable();
+        out.boardClear=isBoardClear();
+        out.status=m_impl->formatStatus()+m_impl->timing(started);
+        return true;
+    }
 
     if(!m_impl->dart || !m_impl->seg)
     {
@@ -1050,7 +1174,7 @@ bool DartDetector::run(const std::array<cv::Mat, EXPECTED_CAMERA_COUNT>& rawFram
     if(!hand || !peak.valid()) return unavailable();
     m_impl->decodeAndTrack(*hand, peak, out);
     out.boardClear = isBoardClear();
-    out.status     = m_impl->formatStatus();
+    out.status     = m_impl->formatStatus()+m_impl->timing(started);
     return true;
 }
 
@@ -1317,7 +1441,7 @@ void DartDetector::Impl::captureInstanceMasks(ConfirmedDart& dart)
 
 void DartDetector::Impl::decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDetectorResult& out)
 {
-    const float* heatmapLogits = dart->output(0);
+    const float* heatmapLogits = temporal ? temporal->locator->output(1) : dart->output(0);
     const size_t bestIdx = peak.index;
     const float bestLogit = peak.logit;
 
@@ -1328,18 +1452,19 @@ void DartDetector::Impl::decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDet
         {
             sigmoided[i] = 1.0f / (1.0f + std::exp(-heatmapLogits[i]));
         }
+        if(temporal) temporal->unpad(sigmoided);
         std::lock_guard<std::mutex> lock(heatmapMutex);
         latestHeatmap  = std::move(sigmoided);
         latestHeatmapW = OUTPUT_W;
         latestHeatmapH = OUTPUT_H;
     }
 
-    // The heatmap-only export folds the old existence/probability gates into
-    // one raw-logit threshold. Sigmoid is retained only for UI diagnostics.
-    const float bestProb = 1.0f / (1.0f + std::exp(-bestLogit));
+    // The temporal locator exposes its learned existence logit separately.
+    const float eventLogit=temporal ? temporal->locator->output(0)[0] : bestLogit;
+    const float bestProb = 1.0f / (1.0f + std::exp(-eventLogit));
     lastHeatmapPeak = bestProb;
     lastPeakLogit = bestLogit;
-    const bool hasDetection = peak.present();
+    const bool hasDetection = temporal ? eventLogit>=0.f : peak.present();
 
     // The board-clear check used by Removing needs only the peak threshold
     // — the catch-ring radius gate is skipped so a leftover
@@ -1368,9 +1493,11 @@ void DartDetector::Impl::decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDet
             // Subsequent heatmaps must show ALL remaining darts, not mask
             // the already-scored ones. No new darts are emitted while removing.
             clearConditioning();
+            if(temporal) temporal->removing();
         }
         else if(action == DartCollectionState::Action::FinishedRemoving)
         {
+            if(temporal && !temporal->refresh()) { temporal->reset(); return; }
             out.collected = true;
             const auto quietMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                 now - *collection.quietSince).count();
@@ -1380,7 +1507,7 @@ void DartDetector::Impl::decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDet
     }
 
     // ----- Decode the peak -----
-    // Plain cell centre: the new export has no offset head, matching
+    // Legacy cell centre: the original export has no offset head, matching
     // heatmap_utils.py:autoregressive_unroll, which takes (r + 0.5, c + 0.5).
     const uint32_t r = static_cast<uint32_t>(bestIdx / OUTPUT_W);
     const uint32_t c = static_cast<uint32_t>(bestIdx % OUTPUT_W);
@@ -1392,14 +1519,17 @@ void DartDetector::Impl::decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDet
     bool      produced = false;
     if(hasDetection)
     {
-        const float tx = peakC * HEATMAP_TO_TEMPLATE;
-        const float ty = peakR * HEATMAP_TO_TEMPLATE;
+        auto point=temporal ? temporal->refine(peak)
+                            : cv::Point2f(peakC*HEATMAP_TO_TEMPLATE,peakR*HEATMAP_TO_TEMPLATE);
+        const float tx=point.x, ty=point.y;
         const float dx = tx - TEMPLATE_CENTER;
         const float dy = ty - TEMPLATE_CENTER;
         const float dist  = std::sqrt(dx * dx + dy * dy);
         const float normR = dist / BOARD_RADIUS_PX;
 
-        if(normR <= MAX_DETECT_RADIUS)
+        // The temporal event head covers the full padded field, including
+        // retained misses. Dropping an accepted miss also corrupts later history.
+        if(temporal || dist <= MAX_DETECT_RADIUS * DartBoardGeometry::Template::SCALE_PX)
         {
             detected.angle            = static_cast<float>(std::atan2(dy, dx) * 180.0 / M_PI);
             detected.normalizedRadius = normR;
@@ -1460,6 +1590,12 @@ void DartDetector::Impl::decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDet
             cd.streak    = 1;
             cd.emitted   = false;
             cd.firstSeen = now;
+            if(temporal && confirmFrames.load()==1 && confirmHoldMs.load()==0)
+            {
+                cd.emitted=true;
+                emitted=detected;
+                emittedThisCycle=true;
+            }
             candidates.push_back(cd);
         }
     }
@@ -1480,7 +1616,20 @@ void DartDetector::Impl::decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDet
         // inference sees its pixels and hunts for the next dart.
         ConfirmedDart cd;
         cd.polar = emitted;
-        captureInstanceMasks(cd);
+        if(temporal)
+        {
+            if(!temporal->accept(emitted.templateX,emitted.templateY,soft))
+            {
+                temporal->reset();
+                clearConditioning();
+                collection={};
+                candidates.clear();
+                return;
+            }
+            // A subsequent dart may occupy exactly the same position.
+            candidates.clear();
+        }
+        else captureInstanceMasks(cd);
         confirmedDarts.push_back(std::move(cd));
         collection.confirmDart();
         out.newDarts.push_back({emitted.angle, emitted.normalizedRadius});

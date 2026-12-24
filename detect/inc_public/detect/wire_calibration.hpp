@@ -13,6 +13,7 @@
 #define WIRE_CALIBRATION_HPP
 
 #include "common_inc.hpp"
+#include "dart/dart_board_geometry.hpp"
 #include <cstdint>
 #include <string>
 
@@ -48,7 +49,7 @@ constexpr float WIRE_START_ANGLE_DEG    = 279.0f;
 constexpr float WIRE_SEGMENT_ANGLE_DEG  = 18.0f;
 
 /** Outer-triple radius as a fraction of the outer-double radius. */
-constexpr float WIRE_TRIPLE_RADIUS_RATIO = 0.629f;
+constexpr float WIRE_TRIPLE_RADIUS_RATIO = DartBoardGeometry::RADIUS_OUTER_SINGLE_INNER;
 
 /**
  * Initialize the wire calibration module. Allocates per-camera state for

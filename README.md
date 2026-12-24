@@ -152,20 +152,15 @@ will do.
 
 ## How it works
 
-There are two ways to deploy it and one detection pipeline. The same `detect`
-module runs in both, so a dart scored on the server goes through the same code
-that would have scored it locally.
+Treblotron asks two questions on every update. The **segmenter** finds the
+new dart in each camera. The **locator** combines those three views to find
+one point on the board. The same [detection code](detect/dart_detector.cpp)
+runs locally or on a server.
 
-Detection is two models. A segmenter finds dart pixels, and a detector turns
-three views of those pixels into one board position. There is no third model.
-The rest is about when those two get run, which is the loop section below.
-
-The current production bundle is [RegNetX-fast](detect/models/regnetx_fast/README.md):
-a RegNetX-400MF segmenter and a heatmap-only export of the existing locator.
-Its raw peak threshold is 0.200670695; the separate existence output is gone.
-The bundle includes calibration data, reference cases, and offline TensorRT
-build/verification tools. Historical figures and measurements below predate
-this segmenter change unless explicitly marked otherwise.
+Both models use RegNetX-400MF. The segmenter splits into an encoder and a
+mask decoder so it can reuse the last accepted board. That gives the
+[Jetson build](docs/temporal-detector.md) three INT8 engines to verify.
+Windows DirectML uses the same architecture in FP32 by default.
 
 ```mermaid
 flowchart LR
@@ -181,269 +176,136 @@ flowchart LR
     end
 ```
 
-### Step 1 — the segmenter
+### Step 1 — the temporal segmenter
 
-<img src="docs/images/pipeline-segmentation.jpg" alt="A camera frame goes through dart_seg_unet, producing a mask; the mask is multiplied into the RGB and the result is warped to a canonical 720 by 720 board view" width="100%">
+Suppose two darts are already in the board. When the third lands, the
+segmenter should light up **only the third dart**, even where it crosses the
+other two. It does this separately for each camera.
 
-Throwing the board away is deliberate. Wires, numbers and lighting are
-different on every rig and none of it says where a dart is. Take it out and the
-problem looks the same in any room.
+<img src="docs/images/temporal-segmenter.png" alt="Camera 1 on throw three. The encoder extracts five levels of detail from the live image. Each level is compared with cached features of the two-dart board and the saved masks. The decoder produces one soft mask for the new dart." width="100%">
 
-The warp handles the rest. It folds in the board's own rotation, so **20 sits at
-12 o'clock in all three views**. Every camera then agrees on where a given point
-is. That matters later, when all three share one tip channel.
+The blue blocks show what the same RegNetX-400MF encoder learned from two
+moments in time. The top row runs on the three fresh camera images in one
+batch. The lower row was saved when dart two was confirmed. **The reference
+stays fixed** while the cameras keep sending frames.
 
-The mask is wider than the dart at the tip, on purpose.
-
-A dart's point is polished steel and about a tenth of its length. It comes out
-as 2 to 4 pixels, and often you cannot tell it apart from whatever is behind it,
-either by reflection or just by colour. In the first crop below it fades into a
-cream segment a few pixels before it actually ends. In the last one, a different
-dart thrown into a black bed and further from the camera, there is nothing to
-see at all.
-
-<img src="docs/images/tip-flare.jpg" alt="Four crops at five times zoom. The first shows a dart tip against a cream segment; the second overlays the predicted mask outline and marks the apex; the third shows the mask alone, ending in a rounded cap rather than a point; the fourth is a different dart entering a black segment where no tip is visible at all" width="100%">
-
-Training on the exact silhouette would mean training the model to find
-something that often is not visible. So the training masks add a round-capped,
-tapered flare over the point. That is why the mask on its own looks like a
-rounded cap and not a needle.
-
-The size was fitted to hand-labelled data instead of picked by eye. Measured
-2 px from the apex, real labels run 9.0 px half-width and a clean silhouette
-only 2.1. Without the flare, synthetic and real training data disagreed by
-about 4× right where the tip decision happens.
+At each green block, the network combines the live features, their difference
+from the reference and up to three saved dart masks. The decoder works from
+coarse features back to fine detail. Each camera gets a **160 × 90 soft mask**.
+A value near one means the model is confident that pixel belongs to the new
+dart. The locator gets the full range of values, including uncertain edges.
 
 ### Why three cameras
 
-<img src="docs/images/why-three-cameras.jpg" alt="One frame warped from three cameras, drawn blue, green and red. Each view puts the dart bodies in a different direction, but the silhouettes coincide at the tips, where they add to white. A zoomed panel shows that white patch on the tip, and a 5x crop shows there is nothing visible at that tip in cam0" width="100%">
+[Board Alignment](docs/board-alignment.md) accounts for the lens and viewing
+angle of each camera. It puts the bull in the same place and 20 at the top
+of each view. The dart's tip touches that plane. Its shaft and flight stick
+out towards the cameras, so they point in different directions after alignment.
 
-This is geometry, not model. It is also why the problem in the last section is
-solvable.
+<img src="docs/images/why-three-cameras.jpg" alt="Three aligned silhouettes in blue, green and red overlap in white at the contact point. Camera 0 can barely distinguish the steel tip from the board." width="100%">
 
-A dart sticks *out* of the board. The tip is the only part touching the plane
-the warp was solved for. So once warped, each camera puts the body somewhere
-different, with the shaft and flight swinging off in three directions, but all
-three still agree on the tip. Overlay the silhouettes and they cross in one
-place.
+The colours above illustrate the geometry. A camera that loses the tip against
+a dark bed can still show the shaft. An earlier dart can also hide part of
+the new one in a single view.
 
-So no view has to show the steel. The tip is never read off an image, it is
-triangulated. Each silhouette is a ray starting at the tip, the three rays point
-different ways, and the only thing they share is where they start. The crossing
-finds the point whether or not a camera could resolve it, and it still works
-when none of the three can see it.
+<img src="docs/images/occlusion.jpg" alt="The yellow third dart is split in two by a magenta dart in camera 2. Camera 0 sees the whole third dart." width="100%">
 
-The flare is what makes that safe. A mask that stopped short of the tip would
-start its ray late and pull the crossing with it, so the training masks err
-long.
+That is why Treblotron saves **a separate mask for each view** and **one
+shared tip position** for each confirmed dart.
 
-Darts also hide each other. A dart is a rigid rod and a camera is roughly a
-pinhole, so a dart thrown later can pass behind one already in the board. It
-does that in one view while the others see straight past.
+### Step 2 — the three-camera locator
 
-<img src="docs/images/occlusion.jpg" alt="The same dart seen from two cameras. In cam2 an earlier dart lies straight across it and its silhouette is cut into two pieces; in cam0 nothing is in the way and it is a single unbroken shape" width="100%">
+The locator answers **where did the new dart land?** Treblotron aligns each
+photo and its soft mask separately, then multiplies them. In the diagram,
+each row shows the same third dart from a different camera. The dark RGB
+thumbnails retain the dart's appearance. The separate mask preserves evidence
+of the needle even when the needle itself looks almost black.
 
-Above, the third dart is cut in two by an earlier one in `cam2`. In `cam0` it is
-a single unbroken shape. Same instant, same dart, two different answers.
+<img src="docs/images/temporal-locator.png" alt="Three camera rows each supply masked RGB, a new mask and three saved mask slots. Shared layers produce 32 features per view. The locator combines them with three shared tip maps and produces one 360 by 360 heatmap." width="100%">
 
-This is why the instance masks are per view instead of shared. A dart's
-conditioning channel is what the segmenter gained minus what earlier darts
-already claimed, so an occluded dart's channel has a hole in it. The training
-labels keep that hole rather than patching it, and the least-occluded view still
-carries a clean channel.
+Each camera uses the same initial layers. The masks enter through a separate
+branch after the RGB stem. At 180 × 180, the locator stacks 32 channels
+per camera and three saved tip maps. Two convolutions mix those 99 channels
+into 96. The decoder brings fine detail back into a **360 × 360 contact
+heatmap**. The yellow patch shows the predicted contact on the aligned board.
 
-Both of these are why the three streams stay apart until the funnel in the next
-section. Merge them earlier and the one view that can still see the tip gets
-averaged away with the rest.
-
-### Step 2 — the detector
-
-<img src="docs/images/architecture-detector.jpg" alt="Each camera is handed 9 channels — its own 3 RGB, its own 3 instance-mask slots, and a copy of the 3 shared tip maps — and runs through a shared frozen stem: stage0 to 16 channels at 360x360, then stage1 to 24 at 180x180. The three concatenate to 72 and pass through a two-convolution funnel that keeps all 72. A MobileNetV3 encoder and U-Net decoder follow, with the same 12 conditioning channels re-entering at the two highest-resolution skips" width="100%">
-
-Three things matter more than the channel counts.
-
-**Each camera's stem gets 9 channels, not 3.** The packed input is 21 channels:
-9 RGB, then 9 per-view instance masks camera-major, then 3 shared tip maps. It
-gets split back out per camera before anything runs. Camera *i* is handed its
-own 3 RGB, its own 3 instance masks, and a copy of the same 3 tip maps:
-
-```
-stage0 input, camera i  =  RGB[i]  +  instance[i]  +  tips
-                            3ch        3ch           3ch   =  9ch
-```
-
-The masks are per view because a mask has to line up with the image the stem is
-looking at. The tips are shared because a tip sits on the board plane, so it
-warps to the same canonical point in all three views. That is what the step 1
-warp bought. MobileNetV3's first conv is rebuilt from 3 inputs to 9 to take
-this, and it is the one part of the frozen stem left trainable so the mask
-channels can learn.
-
-**The three views stay separate until the funnel.** Each one runs through the
-same frozen, ImageNet-pretrained stem: `stage0` to 16 channels at 360 × 360,
-then `stage1` to 24 at 180 × 180. Only then are they merged. Merge any earlier
-and you throw away the parallax that lets three views agree on a point. Merge
-later and everything downstream loses depth.
-
-The funnel is two convolutions, not one. The three 24-channel streams
-concatenate to 72, a 3 × 3 mixes them across views, and a 1 × 1 mixes them
-again. Both stay **72 wide**, so it is a mixing block and not a bottleneck.
-Nothing is thrown away merging the views, and the encoder gets three views'
-worth of evidence instead of one. `stage2`'s entry convolution is widened from
-24 to 72 to take it.
-
-**The conditioning enters twice.** Once packed into the input as above, and
-again spliced into the two highest-resolution skips, resampled but the same 12
-channels. That way the decoder knows which pixels are already spoken for at the
-resolution where it decides.
-
-### The loop — one pass per throw
-
-<img src="docs/images/autoregressive-loop.jpg" alt="One real turn in four columns. Each column shows the frame as a dart landed, the conditioning naming the darts already counted, and a heatmap containing exactly one peak. The fourth column repeats the third frame with all three darts conditioned, and the heatmap is empty with a negative existence logit" width="100%">
-
-This is what the conditioning channels are for. The figure is one real turn,
-three separate captures taken as each dart landed. Each frame is asked for
-**one** dart, against the ones already counted, so each heatmap has a single
-peak in it.
-
-Nothing suppresses an already-counted dart except that feedback. There is no
-tracker and no cross-frame suppression. The fourth column is the *same* frame as
-the third and the only difference is that all three darts are now in the
-conditioning, which takes the existence logit from +18.40 to −10.95. That is how
-the detector knows the turn is over, instead of just stopping after three.
-
-**Where the per-dart masks come from.** The segmenter gives one blob of every
-dart present, never a dart at a time. It cannot label instances and nothing else
-at runtime can either. It does not need to. Darts arrive one at a time, so
-whatever the mask gained since the last dart was counted *is* the new dart.
-Every conditioning mask in the figure is that difference, and it is the same
-derivation the model was trained on. Treblotron grabs it the moment a dart is
-confirmed, because the earlier mask is gone by the next cycle.
-
-**A frozen frame has no "since",** which is why replay is a different problem.
-Hand the first dart the whole mask and it claims all three; the model then
-correctly reports nothing is left, and a three-dart capture replays as one.
-
-<img src="docs/images/frozen-frame.jpg" alt="A frozen three-dart frame given the whole segmentation mask as a single claim. The heatmap comes back empty, with an existence logit of minus 6.88 and a peak of 0.011, so the loop stops after one dart" width="100%">
-
-So `--replay` takes the connected blob under each detected tip instead
-([`stillFrameConditioning`](detect/inc_public/detect/dart_detector.hpp#L58)).
-That recovers all three darts in **78%** of a 40-frame sample, against **95%**
-using the stored labels. The ones it loses are frames where two silhouettes
-touch and merge into one component. No conditioning scheme separates those, only
-a geometric split or a person. Replay is a diagnostic, so treat its score as a
-floor rather than a measure of live accuracy.
-
-> The figures above were generated from the preceding ONNX bundle by
-> `scripts/make_model_figures.py`, running over one real labelled frame.
-> Regenerate them after a re-export rather than editing the images.
+The locator learns how to convert the peak into a confidence score. For a
+candidate dart, Treblotron refines the position using the 5 × 5 neighbourhood
+around the peak, then maps it back to the board for scoring.
 
 <details>
-<summary><b>The 21-channel input contract</b></summary>
+<summary><b>Tensor sizes and scoring coordinates</b></summary>
 
-| channels | contents |
+The diagrams give width × height × channels. A square grid such as 180² is
+180 × 180. Block dimensions are schematic.
+
+| Stage | Data per update |
 |---|---|
-| 0–8 | 3 cameras × RGB, camera-major, masked by segmentation |
-| 9–17 | per-dart masks, camera-major: `9 + cam*3 + slot` |
-| 18–20 | per-dart tip Gaussian (σ=5), one per slot, shared across cameras |
+| [Encoder](detect/models/temporal_v1/export.json) | Three 320 × 180 RGB images. Five feature levels per camera. |
+| Mask decoder | Live and cached features plus three mask slots per camera. One 160 × 90 prediction per view. |
+| [Board projection](detect/temporal_pipeline.hpp) | Three 720 × 720 masked RGB views. Each also has one new and three saved mask channels. |
+| Locator | Three shared 360 × 360 tip maps alongside the aligned views. One event logit and one 360 × 360 heatmap. |
 
-A slot's mask and its tip channel describe the same dart, and the pairing is
-load-bearing — a mask says where a dart is, not which end is the point.
-
-Thin rims around a dart that has not moved, and holes where a later dart passes
-behind an earlier one, are both expected. The model was trained with them and
-they should not be cleaned up.
-
-**The sidecar.** `multicam_unet_ar_heatmap_only.cond.json` ships beside the ONNX and names
-the layout that export expects. It is checked before anything loads:
-
-```
-AR conditioning: instance_v1 (21 channels, sigma 5)
-```
-
-That check exists because the failure it prevents is invisible. A 10-channel and
-a 21-channel export share a file name, output shapes and node names; feed one
-the other's conditioning and it still runs, still emits peaks, and only accuracy
-says otherwise — which is indistinguishable from a bad camera angle until
-someone measures it. A stale segmentation model hid exactly that way for three
-months.
+The locator input and heatmap both cover a padded field 896 units wide.
+That gives the model room to see darts beyond the outer double. On an axis
+with N cells, cell i maps to `(i + 0.5) × 896 / N − 88.5` in the 720-unit
+scoring view. The bull is at (360, 360). The [blade geometry](dart/inc_public/dart/dart_board_geometry.hpp)
+uses one boundary per wire and sets the outer edge of double to radius 1
+for the game.
 
 </details>
+
+### The detection loop
+
+**Start with an empty board.** Treblotron saves that first stable view for
+each camera. Read the columns below from left to right. Each confirmed throw
+becomes the reference for the next one. The last column is a fresh exposure
+of the same three-dart board.
+
+<img src="docs/images/temporal-loop.jpg" alt="Three throws advance the reference from empty to one, two and three darts. Each throw produces a new mask and a yellow contact on the board. The fourth exposure has an empty mask and a negative event logit, so the reference stays at three darts." width="100%">
+
+- **Confirm a throw.** A nonnegative event logit makes the tip a candidate.
+  Live play requires a stable position across the configured frame count
+  and hold time. On confirmation, Treblotron saves the masks and tip and
+  reuses the features it just computed. No extra encoder pass is needed.
+- **Hold the reference.** An unchanged board or an unconfirmed candidate
+  leaves the saved state alone. The final column shows why a quiet frame
+  can still have three darts in it.
+- **Collect the darts.** A sustained hand detection pauses scoring and
+  switches the comparison back to the empty board. A dart left behind can
+  now show up again. Once the hand is gone and the board stays clear for
+  the quiet period, the next visit can begin.
+
+The three numbered diagrams use the same recorded visit from the
+[bundled reference set](detect/models/temporal_v1). The [figure script](scripts/temporal_figures.py)
+runs the FP32 exports on the saved exposures. It shows one settled frame
+per throw and the final repeat. The pickup sequence describes the live
+[detector](detect/dart_detector.cpp).
 
 ### Accuracy
 
-The new bundle's supplied evaluation covers **211 throws / 358 darts**, with
-ground-truth conditioning: 352 darts found in float and 350 with simulated
-8-bit inference, compared with 354 for the preceding production pipeline.
-These are not free-running video results or measured TensorRT INT8 accuracy.
-See the [bundle manifest](detect/models/regnetx_fast/manifest.json) for provenance.
+The C++ replay covered **46 validation visits across four sessions**.
+Both precision modes disagreed with the labels on the same four throws,
+all within three board pixels of a wire.
 
-The **preceding production bundle** on a held-out real test set of **210 throws**. Never
-trained on, and split by throw so no frame of a turn leaks across:
+| Windows replay | Throws detected | False triggers on repeats | Scoring region matched |
+|---|---:|---:|---:|
+| FP32 | 138 / 138 | 0 / 184 | 134 / 138 |
+| INT8 | 138 / 138 | 0 / 184 | 134 / 138 |
+| INT8 with fixed camera noise | 138 / 138 | 0 / 184 | 134 / 138 |
 
-| | |
-|---|---|
-| **F1** | **98.9%** |
-| missed detections | **0** |
-| phantom darts | **0** |
-| remaining errors | 4, all pure localisation |
-| worst error | **8 px** |
-
-A match only counts within 5 px, which is **2.9 mm** on the board. That is much
-tighter than any scoring boundary, so an "error" here usually still scores
-right. All four failures are under 20 px, so there is no case where the model
-found the wrong dart or missed one outright.
-
-Broken out by how close the new dart lands to one already counted, which is the
-axis per-instance conditioning was built to fix:
-
-| distance to nearest known dart | targets | recall |
-|---|---|---|
-| 0–20 px | 15 | 93.3% |
-| 20–40 px | 19 | 100% |
-| 40–80 px | 56 | 100% |
-| > 80 px | 194 | 99.0% |
-
-Across the train and test splits together, **1 423 targets**, there are zero
-missed detections and zero errors over 20 px.
-
-<details>
-<summary>Caveats worth stating</summary>
-
-- The split reshuffled between this run and the earlier baselines, so the
-  progression from the 94.1% dot baseline is **strong evidence but not a clean
-  A/B**. On the overlapping throws, 7 of 9 baseline failures are fixed and 2 new
-  ones appeared.
-- The final column includes label corrections: reviewing the ranked failure list
-  found the model right and the label wrong in several cases.
-- Real is harder than synthetic. The same model scores 98.2% on synthetic
-  training data against 96.3% on real.
-- This measures the **model**, on pre-warped frames with known board transforms.
-  It is not an end-to-end measurement of the installed system, which also depends
-  on your calibration and camera placement.
-
-</details>
-
-The C++ side has its own much smaller replay fixture (18 labelled tips, mean
-1.8 px) that exists to catch packing and calibration regressions rather than to
-measure accuracy — see the loop section on why a frozen frame scores lower than
-live play.
+These are validation results from stable exposures, including draft labels.
+The final test set remains untouched. See the [replay notes](docs/temporal-detector.md#windows-verification)
+for the four disagreements and what still needs live testing.
 
 ### Speed
 
-Historical measurement of the preceding bundle on a Radeon RX 7900 XT,
-one full cycle — segmentation, autoregressive detector,
-both hand-detection passes:
-
-| step | time |
-|---|---|
-| JPEG decode, 3 cameras concurrent | 3.7 ms |
-| detect + reply | 23.6 ms |
-| **total** | **27.3 ms → 36.6 Hz** |
-
-That clears the 30 Hz the cameras run at, so the sensors are the cap. Send-to-detection
-latency is 30 ms median. On CPU the same cycle takes 248 ms (~4 Hz), which still
-plays but feels it.
+Open **Vision Debug** and read **Detector loop**. It shows the latest
+processing time, median (p50) and 95th percentile (p95) in milliseconds over
+the last 100 updates. The timer includes the models, alignment, hand filter
+and confirmation. It stops before rendering the debug screen. The Jetson
+target is **50 ms per update**. [On-device timing](docs/temporal-detector.md#before-the-first-throw)
+is still pending.
 
 <details>
 <summary><b>How the client and server stay in step</b></summary>
@@ -485,17 +347,16 @@ Honest list for a first release:
 - **One board per server.** The detector holds one stateful pipeline, so a
   second client is told the server is busy and retries. Fine for a single
   setup; not a shortcut you can work around.
-- **Jetson camera/UI deployment remains experimental.** The TensorRT backend
-  and headless server pass native checks on TensorRT 11.4.1 with explicit INT8
-  exports, including the full synthetic self-test. Earlier TensorRT 10.3
-  checks measured 29.09 ms for separate engine benchmarks; those results do not
-  establish TensorRT 11 performance. The complete 50 ms pipeline budget and
-  live-game accuracy remain unvalidated. See the [model deployment guide](detect/models/regnetx_fast/README.md).
+- **Jetson camera/UI deployment remains experimental.** The legacy models
+  passed native TensorRT 11 checks. The new temporal plans need on-device
+  verification, including the 50 ms loop target and free-running accuracy.
+  See the [Jetson trial guide](docs/temporal-detector.md).
 - **MJPEG pass-through is unverified on real V4L2 hardware.** If a driver
   ignores `CAP_PROP_CONVERT_RGB` the client falls back to re-encoding, which
   costs CPU on the Pi but works.
-- **Calibration is 120 clicks.** It is the honest cost of not requiring special
-  hardware, but it is the least pleasant part of setup.
+- **The first reference must be empty.** A motionless dart can become part
+  of the reference at startup. Clear the board and press **R** in Vision
+  Debug to capture a fresh reference.
 
 ---
 
@@ -528,8 +389,8 @@ locally, and the headless server detecting on behalf of a remote client.
 | backend | runs on | notes |
 |---|---|---|
 | `directml` | any DirectX 12 GPU, Windows | AMD, Intel and NVIDIA alike. Fetches ONNX Runtime at configure time. |
-| `cpu` | anything | OpenCV DNN. No extra dependency; the fallback that always works. |
-| `tensorrt` | NVIDIA CUDA | Unsupported — see Known issues. |
+| `cpu` | OpenCV DNN | Uses the [legacy models](detect/models/regnetx_fast/README.md). |
+| `tensorrt` | NVIDIA Jetson | Experimental. [Build and verify the INT8 engines](docs/temporal-detector.md#build-on-the-target-jetson) before compiling. |
 | `none` | — | No models compiled in (sim and Pi-client builds). |
 
 Toolchain: MSYS2 mingw64 g++ with C++23, CMake 3.22+, Ninja. Expect the first

@@ -4,16 +4,11 @@
  * The shared dart-detection pipeline. Takes raw camera frames in, produces
  * confirmed dart positions out. Owns everything between those two points:
  *
- *   1. Run dart_seg_unet (batch=3, 640x360) to get a per-camera foreground mask.
- *   2. Threshold (sigmoid > 0.5), upsample to native, multiply with the raw RGB
- *      to zero out background, then warp into the 720x720 canonical view via the
- *      per-camera wire-calibration homography.
- *   3. Pack the 3 masked-warped frames + a conditioning mask of already-placed
- *      darts into a 21-channel NCHW tensor.
- *   4. Run the heatmap-only locator and decode its raw peak into at most one
- *      new dart per cycle.
- *   5. Drive the Detecting/Removing state machine using BlazePalm + MediaPipe
- *      hand-landmark presence.
+ * Temporal segmenter (default on DirectML and TensorRT): cache the accepted
+ * RGB board, compare three new views with that reference, project their soft
+ * masks onto the padded board, then refine and confirm one event. A debounced
+ * hand pickup switches back to the original empty board until removal completes.
+ * TREBLOTRON_DETECTOR=legacy selects the original all-dart models.
  *
  * This is deliberately free of any camera, window, or game dependency: the
  * game application drives it from local cameras (LocalVisionSource) and the
@@ -21,7 +16,7 @@
  * bit-identical results because they run this same code.
  *
  * Requires the wire calibration to be loaded (see wire_calibration.hpp) —
- * uncalibrated cameras are skipped and contribute a zeroed slot.
+ * temporal inference requires three aligned, complete views.
  */
 
 #ifndef DETECT_DART_DETECTOR_HPP
@@ -127,9 +122,9 @@ class DartDetector
          * Run one full inference cycle.
          *
          * `rawFrames` are native-resolution (1280x720) RGB8; an empty Mat means
-         * that camera has no frame this cycle and its slot is zeroed.
+         * a missing view. Only legacy inference can zero a missing slot.
          *
-         * `segPlanes` is an optional fast path: when a caller already produced
+         * Legacy only. `segPlanes` is an optional fast path: when a caller already produced
          * the (3, 360, 640) NCHW float seg input for a camera — the local
          * pipeline does this on the capture threads, in parallel — pass it here
          * to skip the resize+normalize. Pass nullptr for any camera (or for the
@@ -175,6 +170,9 @@ class DartDetector
 
         /** Latched state on the inference thread, including across resumed sessions. */
         bool isBoardClear() const;
+        bool usesTemporalModel() const;
+        // Drop in-flight observations after a gap, retaining accepted history.
+        void interruptStream();
 
         /**
          * Copy the latest sigmoid heatmap (360x360, row-major, [0, 1]).
@@ -189,8 +187,8 @@ class DartDetector
 
         /**
          * The masked, warped 720x720 RGB frame for a camera from the last
-         * run(). Empty when that camera contributed nothing. Used for the
-         * vision_debug preview so nothing pays for a second warp.
+         * legacy run(). Temporal debug uses makePreview() directly.
+         * Empty when that camera contributed nothing or the model is temporal.
          */
         const cv::Mat& warpedFrame(uint32_t camIndex) const;
 

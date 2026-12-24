@@ -831,13 +831,11 @@ void CalibrationScreen::renderBoardDiagram(float cx, float cy, float radius,
     // Board face
     drawDot(cx, cy, radius * 1.04f, faceColor, BASE_Z + 2);
 
-    // Both rings as annuli: a filled disc with the face colour punched back
-    // out of the middle. Drawn much wider than their true proportions so the
-    // inner and outer edge of each ring are clearly two different places.
+    // Match the manual point targets and the game board.
     const float doubleOuter = radius;
-    const float doubleInner = radius * 0.90f;
+    const float doubleInner = radius * DartBoardGeometry::RADIUS_DOUBLE_INNER;
     const float tripleOuter = radius * WIRE_TRIPLE_RADIUS_RATIO;
-    const float tripleInner = tripleOuter * 0.88f;
+    const float tripleInner = radius * DartBoardGeometry::RADIUS_TRIPLE_INNER;
 
     drawDot(cx, cy, doubleOuter,    {60, 130, 155}, BASE_Z + 3);
     drawDot(cx, cy, doubleInner,    faceColor,      BASE_Z + 4);

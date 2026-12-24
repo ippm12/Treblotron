@@ -33,8 +33,8 @@
 // Center of the 720x720 destination image
 static constexpr float TEMPLATE_CENTER = WARPED_OUTPUT_SIZE * 0.5f;
 
-// Outer-double radius in pixels (matches BOARD_RADIUS_PX in board_detection.py)
-static constexpr float BOARD_RADIUS_PX = 290.0f;
+// Clicks mark the blade peaks in the same coordinates as automatic alignment.
+static constexpr float BOARD_RADIUS_PX = float(DartBoardGeometry::Template::DOUBLE_OUTER_PX);
 
 // Ring radius ratios and wire angles live in the header — the calibration
 // screen draws the same template geometry the homography is fitted to.

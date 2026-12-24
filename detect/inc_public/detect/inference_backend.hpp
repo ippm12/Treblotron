@@ -18,6 +18,7 @@
 #include "common_inc.hpp"
 
 #include <atomic>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -102,6 +103,17 @@ class InferenceBackend
 
                 /** Block until outputs are host-visible. */
                 virtual bool wait() = 0;
+
+                // A cached encoder can leave outputs on the accelerator. Transfer
+                // only after wait(), before the consumer's next submit().
+                virtual void deviceOutputsOnly(bool) {}
+                virtual bool stageFeature(size_t dst, const Model& encoder, size_t src)
+                {
+                    if(inputFloats(dst) != encoder.outputFloats(src)) return false;
+                    std::copy_n(encoder.output(src), inputFloats(dst), input(dst));
+                    return true;
+                }
+                virtual void restoreHostInput(size_t) {}
 
                 bool run() { return submit() && wait(); }
         };

@@ -1,4 +1,6 @@
-"""Build the three model figures in docs/images/ from real data.
+"""Render the camera geometry examples and archive the earlier model figures.
+
+For the current README architecture diagrams, run scripts/temporal_figures.py.
 
     python scripts/make_model_figures.py
 
@@ -588,9 +590,12 @@ if __name__ == "__main__":
                       ("architecture-detector", fig_detector()),
                       ("autoregressive-loop", fig_autoregressive()),
                       ("frozen-frame", fig_frozenframe())]:
-        svg = OUT / f"{name}.svg"
+        # Keep the old architecture available for comparison without
+        # republishing retired diagrams into the current README directory.
+        output = OUT if name in {"tip-flare", "why-three-cameras", "occlusion"} else ASSETS
+        svg = output / f"{name}.svg"
         svg.write_text(fig.render(), encoding="utf-8")
-        jpg = OUT / f"{name}.jpg"
+        jpg = output / f"{name}.jpg"
         if rasterise(svg, jpg, fig.w, fig.h):
             svg.unlink()      # the raster is what ships; the SVG was scaffolding
             print(f"{name}.jpg  {jpg.stat().st_size / 1024:,.0f} KB")

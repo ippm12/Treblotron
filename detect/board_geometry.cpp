@@ -1,3 +1,4 @@
+#include "dart/dart_board_geometry.hpp"
 #include "detect/board_geometry.hpp"
 #include <cmath>
 #include <stdexcept>
@@ -56,7 +57,7 @@ void Model::validate() const
     for(int i=0; i<180; ++i)
     {
         const double a = i*CV_PI/90;
-        for(double r : {0.,.605,1.})
+        for(double r : {0.,DartBoardGeometry::Template::TRIPLE_CENTRE,DartBoardGeometry::Template::DOUBLE_OUTER})
         {
             const Point b(r*cos(a),r*sin(a));
             const Point p = inverse(inv,k,b);
@@ -81,6 +82,23 @@ cv::Mat Model::map(double scale, cv::Mat* footprint) const
             const bool valid = p.x>=0 && p.x<=1279 && p.y>=0 && p.y<=719;
             if(footprint) footprint->at<uchar>(y,x) = valid ? 255 : 0;
             row[x] = valid ? cv::Point2f(p) : cv::Point2f(-1,-1);
+        }
+    }
+    return out;
+}
+
+cv::Mat Model::locatorMap() const
+{
+    const Matrix inv = A.inv();
+    cv::Mat out(720,720,CV_32FC2);
+    for(int y=0; y<720; ++y)
+    {
+        auto row = out.ptr<cv::Point2f>(y);
+        for(int x=0; x<720; ++x)
+        {
+            const Point q = (Point(x,y)+Point(.5,.5))*(896./720.)-Point(88.5,88.5);
+            const Point p = inverse(inv,k,(q-center)/290.);
+            row[x] = cv::Point2f(p);
         }
     }
     return out;
