@@ -348,7 +348,8 @@ bool getNextWireTarget(uint32_t camIndex, WireTarget& out)
     std::lock_guard lock(f_calibrationMutex);
     if(camIndex >= EXPECTED_CAMERA_COUNT) return false;
 
-    return getWireTarget(getWirePointCount(camIndex), out);
+    // getWirePointCount() takes this same non-recursive lock.
+    return getWireTarget(static_cast<uint32_t>(f_slots[camIndex].points.size()), out);
 }
 
 

@@ -32,6 +32,7 @@ class VisionDebugScreen : public Game
         void render() override;
         void shutdown() override;
         bool isPauseable() const override;
+        uint8_t getMaxPlayers() const override { return 0; } // Independent of the roster.
 
         void onKeyDown(uint32_t keycode) override;
         void onGamepadButton(uint8_t button, bool pressed) override;

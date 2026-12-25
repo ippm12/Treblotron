@@ -164,14 +164,12 @@ void LocalVisionSource::inferenceLoop()
 
         const bool manual = training::active();
         const auto revision = calibrationGeneration();
-        if(m_resetRequested.exchange(false, std::memory_order_acq_rel) || manual != trainingMode ||
-           revision != calibration)
+        if(manual != trainingMode || revision != calibration) resetDarts();
+        if(m_detections.consumeReset())
         {
             calibration = revision;
             trainingMode = manual;
             m_detector.reset();
-            m_pendingMisses.store(0);
-            m_detections.reset();
         }
 
         // Pull raw (unwarped) native-resolution frames from the capture
@@ -308,12 +306,6 @@ void LocalVisionSource::shutdown()
         m_buildState.store(BuildState::Idle, std::memory_order_release);
         LOG_INFO(VISION_LOG_ID, "LocalVisionSource shut down");
     }
-}
-
-
-void LocalVisionSource::resetDarts()
-{
-    m_resetRequested.store(true, std::memory_order_release);
 }
 
 

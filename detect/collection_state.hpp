@@ -17,23 +17,32 @@ struct DartCollectionState {
     int observations = 0;
     Clock::time_point handSince{};
     std::optional<Clock::time_point> quietSince;
+    std::optional<Clock::time_point> retryAt;
 
-    constexpr Action update(Hand hand, bool peak, Clock::time_point now,
+    // During removal a hand-only frame has no occupancy result. Only an
+    // explicit negative from the board check can finish the pickup.
+    constexpr Action update(Hand hand, std::optional<bool> occupied, Clock::time_point now,
                             int handEnterMs, int clearHoldMs, int requiredObservations = 1) {
         if(mode == Mode::Removing) {
-            if(hand != Hand::Absent || peak) {
+            if(hand != Hand::Absent) {
                 quietSince.reset();
+                retryAt.reset();
                 return Action::SuppressDarts;
             }
             if(!quietSince) quietSince = now;
-            if(quietPeriodElapsed(now,clearHoldMs)) {
-                mode = Mode::Detecting;
-                handWasPresent = false;
-                boardClear = true;
-                throwsUsed = 0;
-                return Action::FinishedRemoving;
+            if(!occupied || !checkDue(now,clearHoldMs)) return Action::SuppressDarts;
+            if(*occupied) {
+                // The hand is already gone. Limit checks to 5 Hz while a
+                // dart remains, without restarting the full hand delay.
+                retryAt = now + std::chrono::milliseconds(200);
+                return Action::SuppressDarts;
             }
-            return Action::SuppressDarts;
+            retryAt.reset();
+            mode = Mode::Detecting;
+            handWasPresent = false;
+            boardClear = true;
+            throwsUsed = 0;
+            return Action::FinishedRemoving;
         }
         if(hand != Hand::Absent) {
             // A previous camera's positive still suppresses tracking while the
@@ -52,20 +61,30 @@ struct DartCollectionState {
             // Even during hand-entry debounce, never confirm a dart in a hand.
             return Action::SuppressDarts;
         }
+        // A quick reach after the last throw can be visible in just one
+        // exposure. Still require the full quiet interval and actual board
+        // check. Mid-visit and training gestures retain their normal debounce.
+        if(full() && handWasPresent && observations >= requiredObservations) {
+            mode = Mode::Removing;
+            boardClear = false;
+            quietSince = now;
+            return Action::StartedRemoving;
+        }
         handWasPresent = false;
         // A full visit still needs the hand and quiet-board checks above.
         return full() ? Action::SuppressDarts : Action::TrackDarts;
     }
 
     constexpr bool full() const { return throwsUsed >= DARTS_PER_VISIT; }
-    constexpr bool quietPeriodElapsed(Clock::time_point now, int holdMs) const {
+    constexpr bool checkDue(Clock::time_point now, int holdMs) const {
+        if(retryAt) return now >= *retryAt;
         return quietSince && now - *quietSince >= std::chrono::milliseconds(holdMs);
     }
     // After throw three, wait for a complete pickup and hand-free interval.
     // Check for leftover darts only at the handoff, never to score a fourth.
     constexpr bool needsDartInference(Hand hand, Clock::time_point now, int holdMs) const {
         if(hand != Hand::Absent) return false;
-        if(mode == Mode::Removing) return quietPeriodElapsed(now,holdMs);
+        if(mode == Mode::Removing) return checkDue(now,holdMs);
         return !full();
     }
     constexpr void recordMiss() {
@@ -79,5 +98,6 @@ struct DartCollectionState {
     constexpr void interruptObservation() {
         handWasPresent = false;
         quietSince.reset();
+        retryAt.reset();
     }
 };

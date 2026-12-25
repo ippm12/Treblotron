@@ -121,6 +121,7 @@ Status VisionDebugScreen::init(FrameID frameId)
     m_compositeTexture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGB24,
         SDL_TEXTUREACCESS_STREAMING, ATLAS_W, Preview::boardSize);
     if(!m_compositeTexture) return STATUS_ERROR_GENERIC;
+    resetVisionDarts();
     setVisionPreviewEnabled(true);
     return STATUS_OK;
 }
@@ -489,7 +490,7 @@ void VisionDebugScreen::render()
     // Input hints
     std::vector<InputHint> hints;
     hints.push_back({SDLK_ESCAPE, SDL_GAMEPAD_BUTTON_EAST, "back"});
-    hints.push_back({SDLK_R, SDL_GAMEPAD_BUTTON_WEST, "reset darts"});
+    hints.push_back({SDLK_R, SDL_GAMEPAD_BUTTON_WEST, "reset on empty board"});
     if(m_displayedPreview)
     {
         hints.push_back({SDLK_C, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, "next camera"});

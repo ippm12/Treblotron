@@ -396,6 +396,20 @@ Status GameManager::loadGame(GamePtr game, std::function<GamePtr()> restartFacto
         return STATUS_ERROR_NOT_INIT;
     }
 
+    // Reject incompatible rosters while the current screen still owns
+    // its resources and input callbacks. Otherwise the last frame freezes.
+    if(game)
+    {
+        const auto playerCount = getPlayerCount();
+        const auto maxPlayers = game->getMaxPlayers();
+        if(maxPlayers > 0 && playerCount > maxPlayers)
+        {
+            LOG_ERROR(GAME_MANAGER_LOG_ID, "Too many players ({}) for game '{}' (max {})",
+                playerCount, game->getName(), maxPlayers);
+            return STATUS_ERROR_TOO_MANY_PLAYERS;
+        }
+    }
+
     // Unload current game if one is active
     Status stat = unloadGame();
     if(IS_STATUS_NOT_OK(stat))
@@ -412,16 +426,6 @@ Status GameManager::loadGame(GamePtr game, std::function<GamePtr()> restartFacto
     // Load new game
     if(game != nullptr)
     {
-        // Validate player count against game maximum
-        uint8_t playerCount = getPlayerCount();
-        uint8_t maxPlayers  = game->getMaxPlayers();
-        if(maxPlayers > 0 && playerCount > maxPlayers)
-        {
-            LOG_ERROR(GAME_MANAGER_LOG_ID, "Too many players ({}) for game '{}' (max {})",
-                playerCount, game->getName(), maxPlayers);
-            return STATUS_ERROR_TOO_MANY_PLAYERS;
-        }
-
         LOG_INFO(GAME_MANAGER_LOG_ID, "Loading game: {}", game->getName());
         stat = game->init(m_frameId);
         if(IS_STATUS_NOT_OK(stat))
@@ -430,6 +434,10 @@ Status GameManager::loadGame(GamePtr game, std::function<GamePtr()> restartFacto
             return stat;
         }
         m_currentGame = game;
+
+        // Every playable game (including Restart) has a factory. Discard
+        // the menu or last player's visit before routing any new events.
+        if(m_gameFactory) resetVisionDarts();
 
         // Connect vision callbacks to the new game
         setVisionCallbacks(
@@ -581,7 +589,7 @@ void GameManager::tick()
 namespace
 {
 
-enum class PauseAction : uint8_t { Resume, Restart, SaveCapture, MainMenu, GameAction };
+enum class PauseAction : uint8_t { Resume, ConfirmEmpty, Restart, SaveCapture, MainMenu, GameAction };
 
 struct PauseOption { std::string label; PauseAction action; size_t gameIndex=0; };
 
@@ -589,6 +597,8 @@ std::vector<PauseOption> buildPauseOptions(bool hasRestart,const GamePtr& game)
 {
     std::vector<PauseOption> opts;
     opts.push_back({"Resume", PauseAction::Resume});
+    if(game && game->awaitingCollection())
+        opts.push_back({"Board is empty", PauseAction::ConfirmEmpty});
     if(game) {
         const auto actions=game->getPauseActions();
         for(size_t i=0;i<actions.size();++i) opts.push_back({actions[i],PauseAction::GameAction,i});
@@ -623,6 +633,14 @@ void GameManager::handlePauseKey(uint32_t keycode)
             switch(options[m_pauseCursor].action)
             {
                 case PauseAction::Resume:
+                    m_paused = false;
+                    m_pauseStatus.clear();
+                    break;
+                case PauseAction::ConfirmEmpty:
+                    // Use the normal deferred collection path. A pickup
+                    // already received while paused must not advance twice.
+                    resetVisionDarts();
+                    m_resumeCollection = true;
                     m_paused = false;
                     m_pauseStatus.clear();
                     break;

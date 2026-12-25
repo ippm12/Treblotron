@@ -166,7 +166,15 @@ static void testMissControls()
     assert(game->awaitingCollection() && !game->canMarkMiss());
     assert(SDL_PushEvent(&pad) && pollFrames());
     assert(game->awaitingCollection());
-    game->onDartsCollected();
+    // Recover a false leftover without restarting the game.
+    key.type=SDL_EVENT_KEY_DOWN;
+    for(auto code : {SDLK_ESCAPE,SDLK_DOWN,SDLK_RETURN}) {
+        key.key.key=code;
+        assert(SDL_PushEvent(&key) && pollFrames());
+    }
+    tickGameManager();
+    tickGameManager();
+    assert(game->getBarInfo().playerName=="Two");
     assert(game->getBarInfo().throwsRemaining == 3 && game->canMarkMiss());
     shutdownGameManager();
     std::cout << "PASS mark miss: M, key repeat, controller X, click and collection\n";

@@ -246,7 +246,6 @@ struct DartDetector::Impl
     // live with hand/dart in and out of frame is how PALM_PRESENCE_THRESHOLD
     // and the heatmap decision threshold get checked.
     bool  lastHandPresent     = false;
-    bool  leftoverDart = false;
     float lastPalmScore       = -1.0f;
     float lastHeatmapPeak     = -1.0f;
     float lastLandmarkPresence = -1.0f;
@@ -267,8 +266,9 @@ struct DartDetector::Impl
 
     std::string formatStatus() const;
     std::optional<Hand> runPalmStage(const std::array<cv::Mat, N_CAMS>& rawFrames);
-    bool updateCollection(Hand hand, bool hasDetection, Clock::time_point now, int holdMs,
+    bool updateCollection(Hand hand, std::optional<bool> occupied, Clock::time_point now, int holdMs,
                           DartDetectorResult& out);
+    bool        decodePreview(Hand hand, DartHeatmapPeak peak);
     void        decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDetectorResult& out);
 };
 
@@ -447,7 +447,6 @@ void DartDetector::reset()
     m_impl->candidates.clear();
     m_impl->confirmedDarts.clear();
     m_impl->collection = {};
-    m_impl->leftoverDart = false;
     m_impl->loops = 0;
     m_impl->quietFrames = 0;
     m_impl->seedSample.release();
@@ -515,7 +514,7 @@ bool DartDetector::makePreview(const std::array<cv::Mat, EXPECTED_CAMERA_COUNT>&
     for(unsigned offset = 0; offset < rawFrames.size(); ++offset)
     {
         const unsigned cam = (firstCamera + offset) % rawFrames.size();
-        if(rawFrames[cam].empty() || m_impl->soft[cam].empty()) continue;
+        if(rawFrames[cam].empty()) continue;
         cv::Mat aligned;
         if(!warpCameraFrame(cam, rawFrames[cam], aligned)) continue;
         out.sequence = sequence;
@@ -525,24 +524,29 @@ bool DartDetector::makePreview(const std::array<cv::Mat, EXPECTED_CAMERA_COUNT>&
         cv::Mat image, mask, smallBoard;
         cv::resize(rawFrames[cam], image, cameraSize, 0, 0, cv::INTER_AREA);
         out.rgb.assign(image.data, image.data + P::cameraPixels * 3);
-        cv::Mat prob;
-        cv::resize(m_impl->soft[cam],prob,cameraSize,0,0,cv::INTER_LINEAR);
-        cv::compare(prob,.5,mask,cv::CMP_GE);
         out.maskBits.assign(P::cameraPixels/8, 0);
-        for(int i=0; i<P::cameraPixels; ++i)
-            if(mask.data[i]) out.maskBits[i/8] |= 1u << (i%8);
+        if(!m_impl->soft[cam].empty())
+        {
+            cv::Mat prob;
+            cv::resize(m_impl->soft[cam],prob,cameraSize,0,0,cv::INTER_LINEAR);
+            cv::compare(prob,.5,mask,cv::CMP_GE);
+            for(int i=0; i<P::cameraPixels; ++i)
+                if(mask.data[i]) out.maskBits[i/8] |= 1u << (i%8);
+        }
         cv::resize(aligned, smallBoard, boardSize, 0, 0, cv::INTER_AREA);
         out.boardGray.resize(P::boardPixels);
         cv::Mat gray(boardSize, CV_8UC1, out.boardGray.data());
         cv::cvtColor(smallBoard, gray, cv::COLOR_RGB2GRAY);
         std::vector<float> heat;
         uint32_t w, h;
-        if(!latestHeatmap(heat, w, h)) return false;
-        cv::Mat resized;
-        cv::resize(cv::Mat(h,w,CV_32F,heat.data()), resized, boardSize);
-        out.heat.resize(P::boardPixels);
-        cv::Mat bytes(boardSize,CV_8UC1,out.heat.data());
-        resized.convertTo(bytes, CV_8U, 255);
+        out.heat.assign(P::boardPixels,0);
+        if(latestHeatmap(heat, w, h))
+        {
+            cv::Mat resized;
+            cv::resize(cv::Mat(h,w,CV_32F,heat.data()), resized, boardSize);
+            cv::Mat bytes(boardSize,CV_8UC1,out.heat.data());
+            resized.convertTo(bytes, CV_8U, 255);
+        }
         out.tips.clear();
         for(const auto& d : m_impl->confirmedDarts)
         {
@@ -635,24 +639,30 @@ bool DartDetector::run(const std::array<cv::Mat, EXPECTED_CAMERA_COUNT>& rawFram
                 }
                 checkBoard=*hand==Impl::Hand::Absent;
             }
+            std::optional<bool> occupied;
             if(checkBoard)
             {
-                if(!t->encode(rawFrames) || !t->segment(m_impl->soft) || t->changed())
+                // removing() restored the empty board and cleared all history.
+                // Ask the locator only about presence. Never pass this result
+                // to streak tracking, scoring or the accepted-dart cache.
+                if(!t->encode(rawFrames,true) || !t->segment(m_impl->soft) ||
+                   !t->locate(m_impl->soft) || !t->locator->wait() || t->changed())
                     return unavailable();
-                m_impl->leftoverDart=TemporalPipeline::occupied(m_impl->soft);
+                const auto peak=findDartHeatmapPeak(t->locator->output(1),HEATMAP_FLOATS);
+                if(!peak.valid() || !std::isfinite(t->locator->output(0)[0]))
+                    return unavailable();
+                occupied=m_impl->decodePreview(*hand,peak);
             }
-            else
+            else if(!removing || *hand!=Impl::Hand::Absent)
             {
-                if(*hand!=Impl::Hand::Absent) m_impl->leftoverDart=false;
+                // Keep the last positive check visible between retries.
                 for(auto& mask : m_impl->soft) mask.setTo(0);
-            }
-            {
                 std::lock_guard lock(m_impl->heatmapMutex);
                 std::fill(m_impl->latestHeatmap.begin(),m_impl->latestHeatmap.end(),0.f);
+                m_impl->lastPeakLogit=-1e30f;
+                m_impl->lastHeatmapPeak=-1.f;
             }
-            m_impl->lastPeakLogit=-1e30f;
-            m_impl->lastHeatmapPeak=-1.f;
-            m_impl->updateCollection(*hand,checkBoard && m_impl->leftoverDart,now,holdMs,out);
+            m_impl->updateCollection(*hand,occupied,now,holdMs,out);
             if(!t->seeded) return unavailable();
             out.boardClear=isBoardClear();
             // Keep the cheap pickup samples out of the detector timing window.
@@ -843,10 +853,10 @@ std::optional<DartDetector::Impl::Hand> DartDetector::Impl::runPalmStage(const s
 // Output decode + streak tracking
 // ----------------------------------------------------------------------------
 
-bool DartDetector::Impl::updateCollection(Hand hand, bool hasDetection, Clock::time_point now, int holdMs,
+bool DartDetector::Impl::updateCollection(Hand hand, std::optional<bool> occupied, Clock::time_point now, int holdMs,
                                          DartDetectorResult& out)
 {
-    const auto action = collection.update(hand, hasDetection, now,
+    const auto action = collection.update(hand, occupied, now,
         handEnterMs.load(std::memory_order_relaxed), holdMs);
     if(action != DartCollectionState::Action::TrackDarts)
     {
@@ -866,7 +876,7 @@ bool DartDetector::Impl::updateCollection(Hand hand, bool hasDetection, Clock::t
         }
         else if(action == DartCollectionState::Action::FinishedRemoving)
         {
-            if(!temporal->refresh()) { temporal->reset(); return false; }
+            if(!temporal->seed()) { temporal->reset(); return false; }
             out.collected = true;
             const auto quietMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                 now - *collection.quietSince).count();
@@ -877,7 +887,7 @@ bool DartDetector::Impl::updateCollection(Hand hand, bool hasDetection, Clock::t
     return true;
 }
 
-void DartDetector::Impl::decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDetectorResult& out)
+bool DartDetector::Impl::decodePreview(Hand hand, DartHeatmapPeak peak)
 {
     const float* heatmapLogits = temporal->locator->output(1);
     const float bestLogit = peak.logit;
@@ -905,7 +915,12 @@ void DartDetector::Impl::decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDet
     const float bestProb = 1.0f / (1.0f + std::exp(-eventLogit));
     lastHeatmapPeak = bestProb;
     lastPeakLogit = bestLogit;
-    const bool hasDetection = dartEventPresent(eventLogit);
+    return dartEventPresent(eventLogit);
+}
+
+void DartDetector::Impl::decodeAndTrack(Hand hand, DartHeatmapPeak peak, DartDetectorResult& out)
+{
+    const bool hasDetection = decodePreview(hand,peak);
 
     const auto now = Clock::now();
     if(!updateCollection(hand,hasDetection,now,clearHoldMs.load(std::memory_order_relaxed),out)) return;
@@ -1081,15 +1096,17 @@ std::string DartDetector::Impl::formatStatus() const
         if(lastHandPresent) return "Removing (hand present)" + scores;
         // Countdown in seconds — a cycle count meant nothing once the rate
         // stopped being fixed, and this is the number a player is waiting on.
-        const auto quietMs = collection.quietSince
-            ? std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - *collection.quietSince).count()
-            : 0;
-        const long remaining = clearHoldMs.load(std::memory_order_relaxed)
-                             - static_cast<long>(quietMs);
+        const auto now=Clock::now();
+        const auto deadline=collection.retryAt.value_or(collection.quietSince.value_or(now) +
+            std::chrono::milliseconds(clearHoldMs.load(std::memory_order_relaxed)));
+        const long remaining=static_cast<long>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline-now).count());
         char buf[32];
         std::snprintf(buf, sizeof(buf), "%.1fs", std::max(0L, remaining) / 1000.0);
-        return std::string(leftoverDart ? "Dart remaining (recheck in " : "Removing (check in ")
-            + buf + ")" + scores;
+        if(collection.retryAt)
+            return std::string("Dart remaining (recheck in ") + buf + ")   Last locator probability " +
+                fmt2(lastHeatmapPeak) + "   R: reset on empty";
+        return std::string("Removing (check in ") + buf + ")" + scores;
     }
 
     if(collection.handWasPresent)

@@ -11,7 +11,9 @@ struct Calls {
     int encoder{}, decoder{}, locator{}, palm{}, landmark{};
 } calls;
 bool hand = false, event = false;
-int leftovers = 0, visibleCamera = 0;
+int leftovers = 0, visibleCamera = 0, views = 2;
+bool deviceOnly=false;
+bool checkingPickup=false;
 
 class Model : public InferenceBackend::Model {
     std::string name;
@@ -26,20 +28,31 @@ public:
     size_t inputFloats(size_t i) const override { return inputs.at(i).size(); }
     size_t outputFloats(size_t i) const override { return outputs.at(i).size(); }
     bool wait() override { return true; }
+    void deviceOutputsOnly(bool enable) override { deviceOnly=enable; }
     bool submit() override {
         if(name=="level_0") ++calls.encoder;
         else if(name=="mask_logits") {
             ++calls.decoder;
+            if(checkingPickup)
+                assert(std::all_of(inputs[0].begin(),inputs[0].end(),[](float v){return v==0;}));
             auto& mask=outputs[0];
             std::fill(mask.begin(),mask.end(),-10.f);
-            // Isolated specks must not block a clear board. A connected
-            // 16-pixel dart in even one of the three views must block it.
+            // Isolated specks must not block a clear board.
             for(int i=0;i<20;++i) mask[3*i]=8.f;
-            for(int i=0;i<leftovers;++i)
-                std::fill_n(mask.begin()+visibleCamera*160*90+160*(i+3),16,8.f);
+            for(int v=0;v<views;++v)
+                for(int i=0;i<leftovers;++i)
+                    std::fill_n(mask.begin()+((visibleCamera+v)%3)*160*90+160*(i+3),32,8.f);
         }
         else if(name=="event") {
             ++calls.locator;
+            if(checkingPickup) {
+                // No prior tips or prior dart masks may hide a leftover.
+                assert(std::all_of(inputs[2].begin(),inputs[2].end(),[](float v){return v==0;}));
+                for(int c=0;c<3;++c) {
+                    auto entry=inputs[1].begin()+c*4*720*720;
+                    assert(std::all_of(entry+720*720,entry+4*720*720,[](float v){return v==0;}));
+                }
+            }
             outputs[0][0]=event ? 10.f : -10.f;
             outputs[1][180*360+180]=10.f;
         } else if(name=="classificators") {
@@ -76,6 +89,8 @@ int main()
     initializeWireCalibration();
     std::array<cv::Mat, EXPECTED_CAMERA_COUNT> frames;
     for(unsigned c=0;c<frames.size();++c) {
+        WireTarget target;
+        assert(getNextWireTarget(c,target));
         frames[c]=cv::Mat::zeros(720,1280,CV_8UC3);
         for(float r : {300.f*WIRE_TRIPLE_RADIUS_RATIO,300.f})
             for(unsigned i=0;i<WIRE_POINTS_PER_RING;++i) {
@@ -103,6 +118,7 @@ int main()
     for(int pattern=0;pattern<8;++pattern) {
         detector.reset();
         event=false;
+        views=2;
         for(int i=0;i<3;++i) tick();
         assert(result.status=="Empty reference saved");
         event=true;
@@ -116,29 +132,65 @@ int main()
         for(int i=0;i<4;++i) handOnly();
         hand=false;
         for(int i=0;i<5;++i) handOnly();
-        // Only a segmenter pass, even if localization would say "no dart".
-        event=false;
+        // Check existence after the quiet delay, without scoring the result.
+        checkingPickup=true;
         leftovers=1+pattern%3;
         visibleCamera=pattern%3;
         std::this_thread::sleep_for(220ms);
         const auto before=calls;
         tick();
         assert(calls.encoder==before.encoder+1 && calls.decoder==before.decoder+1);
-        assert(calls.locator==before.locator && !result.collected && result.newDarts.empty());
+        assert(calls.locator==before.locator+1 && !result.collected && result.newDarts.empty());
         assert(result.status.find("Dart remaining")!=std::string::npos);
+        assert(!deviceOnly);
         handOnly();
-        leftovers=0;
+        DartPreview preview;
+        assert(detector.makePreview(frames,1,visibleCamera,preview));
+        assert(std::any_of(preview.maskBits.begin(),preview.maskBits.end(),[](auto b){return b!=0;}));
+        // The event head still sees a dart even if only one mask is clear.
+        views=1;
         std::this_thread::sleep_for(220ms);
         tick();
-        assert(calls.encoder==before.encoder+2 && calls.decoder==before.decoder+2);
-        assert(calls.locator==before.locator);
+        assert(!result.collected && result.newDarts.empty() && result.status.find("Dart remaining")!=std::string::npos);
+        handOnly(); // No extra locator call between retries.
+        // Even large masks across all three cameras cannot veto a negative
+        // decision from the locator.
+        views=3;
+        event=false;
+        std::this_thread::sleep_for(220ms);
+        tick();
+        assert(calls.encoder==before.encoder+3 && calls.decoder==before.decoder+3);
+        assert(calls.locator==before.locator+3);
         assert(result.collected && result.newDarts.empty());
+        checkingPickup=false;
+        leftovers=0;
         event=true;
         tick();
+        assert(deviceOnly);
         assert(!result.collected && result.newDarts.size()==1);
     }
+    // Full visit, one brief positive, no second positive at the debounce
+    // deadline. Verify clearance even when all three throws were manual.
+    config.tuning.handEnterMs=100;
+    detector.applyTuning(config.tuning);
+    detector.reset();
+    for(int i=0;i<3;++i) tick();
+    for(int i=0;i<3;++i) detector.recordMiss();
+    hand=true;
+    handOnly();
+    hand=false;
+    for(int i=0;i<4;++i) handOnly();
+    DartPreview preview;
+    assert(detector.makePreview(frames,2,0,preview));
+    event=false;
+    std::this_thread::sleep_for(220ms);
+    tick();
+    assert(result.collected);
+    event=true;
+    tick();
+    assert(!result.collected && result.newDarts.size()==1);
     detector.shutdown();
     shutdownWireCalibration();
     std::cout << "PASS pickup: all 8 hit/miss orders, hand-only wait, reach and quiet delay, "
-                 "segmentation-only clearance, leftovers block handoff, next throw accepted\n";
+                 "locator clearance, leftovers block handoff, next throw accepted\n";
 }

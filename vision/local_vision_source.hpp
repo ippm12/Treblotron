@@ -41,7 +41,6 @@ class LocalVisionSource : public CameraVisionSource
         std::string consumeCaptureResult() override;
         Status init() override;
         void   shutdown() override;
-        void   resetDarts() override;
         bool   getLatestHeatmap(std::vector<float>& out,
                                 uint32_t& width, uint32_t& height) const override;
 
@@ -69,7 +68,6 @@ class LocalVisionSource : public CameraVisionSource
 
         std::thread       m_thread;
         std::atomic<bool> m_running{false};
-        std::atomic<bool> m_resetRequested{false};
 
         /**
          * Generation of the vision settings the detector is currently running.

@@ -7,7 +7,6 @@ class TestCamera : public CameraVisionSource
 public:
     Status init() override { return STATUS_OK; }
     void shutdown() override {}
-    void resetDarts() override { m_detections.reset(); }
     using CameraVisionSource::m_detections;
 };
 
@@ -36,7 +35,13 @@ int main()
     assert(pickups == 2);
     camera.m_detections.publish({}, true);
     camera.resetDarts();
+    camera.m_detections.publish({{180,0.4f}}, true); // Old game still finishing.
     camera.tick(0);
-    assert(pickups == 2);
+    assert(pickups == 2 && positions.size()==2);
+    assert(camera.m_detections.consumeReset());
+    assert(!camera.m_detections.consumeReset());
+    camera.m_detections.publish({{270,0.1f}},false);
+    camera.tick(0);
+    assert(pickups == 2 && positions.size()==3 && positions.back()==270);
     std::cout << "PASS vision/detection_queue\n";
 }

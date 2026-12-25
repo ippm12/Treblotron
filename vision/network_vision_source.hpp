@@ -41,7 +41,6 @@ class NetworkVisionSource : public CameraVisionSource
         bool markMissed(const DartPreview& preview) override;
         Status init() override;
         void   shutdown() override;
-        void   resetDarts() override;
         bool   getLatestHeatmap(std::vector<float>& out,
                                 uint32_t& width, uint32_t& height) const override;
 
@@ -66,7 +65,6 @@ class NetworkVisionSource : public CameraVisionSource
 
         std::thread       m_thread;
         std::atomic<bool> m_running{false};
-        std::atomic<bool> m_resetRequested{false};
         // Keep sequence numbers distinct across reconnects so a stale preview
         // cannot select a different frame in the next session.
         uint32_t m_frameSequence = 0;

@@ -310,14 +310,19 @@ GameBarInfo MiniGolfGame::getBarInfo() const
     {
         std::string status = "Hole " + std::to_string((m_options.startHole+m_currentHole)%9+1)
                            + " (" + std::to_string(m_currentHole+1)+"/"+std::to_string(m_options.holeCount)+")";
+        if(m_phase==Phase::BallInMotion && m_collectedThisTurn)
+        {
+            const auto& p=m_players[m_currentPlayer];
+            if(p.pendingReturn || p.hazardTimer>0) status="Ball returning";
+            else status=m_settleTimer>0 ? "Ball settling" : "Ball moving";
+        }
         auto info=makeBarInfo(false, false, activeMember(),
                               m_throwsRemainingInTurn, status);
         if(!m_teams.empty()) info.playerName=competitorName(m_currentPlayer)+" / "+getPlayerName(getPlayerByIndex(activeMember()));
         return info;
     }
 
-    // Ball moving / banner shown / waiting for collect — show "Collect" so
-    // the user pulls the dart, since we model 1 dart = 1 stroke.
+    // The shot is resolved. Only the pickup is outstanding.
     if(m_waitingForCollect)
     {
         return makeBarInfo(false, true, m_currentPlayer, 0, "");
@@ -1137,7 +1142,8 @@ void MiniGolfGame::discardPendingDarts()
 bool MiniGolfGame::awaitingCollection() const
 {
     return m_waitingForCollect ||
-        (m_phase == Phase::BallInMotion && (m_throwsRemainingInTurn == 0 || m_lastShotHoled));
+        (!m_collectedThisTurn && m_phase == Phase::BallInMotion &&
+         (m_throwsRemainingInTurn == 0 || m_lastShotHoled));
 }
 
 void MiniGolfGame::onDartsCollected()

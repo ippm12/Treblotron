@@ -6,15 +6,24 @@
 #include <cassert>
 #include <iostream>
 
+struct SinglePlayerScreen : VisionDebugScreen {
+    uint8_t getMaxPlayers() const override { return 1; }
+};
+
 int main()
 {
     assert(initializeFrameModule() == STATUS_OK);
     assert(initializePlayersModule() == STATUS_OK);
+    for(const char* name : {"One","Two"}) assert(createPlayer(name)!=INVALID_PLAYER_ID);
+    assert(getPlayerCount()==2);
     assert(initializeGameManager() == STATUS_OK);
     auto screen = std::make_shared<VisionDebugScreen>();
     assert(loadGame(screen) == STATUS_OK);
+    assert(loadGame(std::make_shared<SinglePlayerScreen>())==STATUS_ERROR_TOO_MANY_PLAYERS);
     if(!screen->m_simMode)
     {
+        // Rejecting an incompatible game must leave the debug UI active.
+        assert(screen->m_compositeTexture);
         // A retained miss uses a slot. A fourth event from an older server
         // must neither displace that miss nor spill into the next visit.
         for(float radius : {1.02f, .60f, .98f, .50f})
@@ -32,7 +41,12 @@ int main()
         assert(hits.size() == 1 && hits.front().angle == 45.f);
         screen->onKeyDown(SDLK_R);
         assert(hits.empty());
-        std::cout << "PASS Vision Debug: retained miss, three throws, pickup and reset\n";
+        for(const char* name : {"Three","Four","Five","Six"}) assert(createPlayer(name)!=INVALID_PLAYER_ID);
+        screen->onKeyDown(SDLK_ESCAPE);
+        tickGameManager();
+        assert(loadGame(std::make_shared<VisionDebugScreen>())==STATUS_OK);
+        tickGameManager();
+        std::cout << "PASS Vision Debug: 2 and 6 players, failed load preserves UI, three throws, pickup and reset\n";
     }
     else std::cout << "SKIP Vision Debug unavailable in simulation mode\n";
     shutdownGameManager();

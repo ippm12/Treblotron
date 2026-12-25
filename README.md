@@ -282,11 +282,13 @@ of the same three-dart board.
 - **Wait for pickup.** The last column illustrates a model comparison on
   the recorded repeat. In live play, three throws including manual misses
   switch the loop to hand tracking alone. A manual miss uses no mask slot.
-- **Collect the darts.** After a sustained hand detection, the hand tracker
-  waits for the configured quiet period. The segmenter then checks all three
-  cameras against the empty board. A remaining dart holds the turn and
-  triggers a recheck after another quiet period. The locator stays off until
-  the board clears.
+- **Collect the darts.** After the hand leaves, the tracker waits for the
+  configured quiet period. The segmenter and locator then check all three
+  cameras against the last clear board. A positive locator result triggers
+  a recheck after 200 ms. Only a returning hand restarts the full delay
+  during normal play. The check cannot score a dart.
+  If the board is clear and play is still waiting for collection, use
+  **Pause → Board is empty**. Start games and Vision Debug with a clear board.
 
 The three numbered diagrams use the same recorded visit from the
 [bundled reference set](detect/models/temporal_v1). The [figure script](scripts/temporal_figures.py)

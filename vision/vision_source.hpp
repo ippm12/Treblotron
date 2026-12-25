@@ -207,6 +207,12 @@ class VisionSource
 class CameraVisionSource : public VisionSource
 {
 public:
+    void resetDarts() final
+    {
+        m_pendingMisses.store(0);
+        m_detections.requestReset();
+    }
+
     void recordMiss() final { ++m_pendingMisses; }
 
     void tick(float) final

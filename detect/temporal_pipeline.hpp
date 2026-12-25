@@ -10,7 +10,7 @@
 #include <cstring>
 
 // One ordered three-camera stream. Only confirmed frames advance the cache.
-// The original empty reference is also retained for the pickup check.
+// Retain the last verified empty reference for the next pickup check.
 class TemporalPipeline
 {
     using Model = InferenceBackend::Model;
@@ -167,8 +167,6 @@ public:
         }
     }
 
-    bool refresh() { return stage(6) && decoder->wait(); }
-
     bool seed()
     {
         clearSlots();
@@ -181,7 +179,7 @@ public:
         return seeded;
     }
 
-    bool encode(const CameraImages& frames)
+    bool encode(const CameraImages& frames, bool checkingEmpty=false)
     {
         if(!grids()) return false;
         for(int c=0;c<3;++c)
@@ -193,7 +191,9 @@ public:
             for(int i=0;i<I;++i)
                 for(int k=0;k<3;++k) dst[k*I+i]=small.data[3*i+k]/255.f;
         }
-        encoder->deviceOutputsOnly(seeded);
+        // A successful clearance promotes this pass to the next empty cache.
+        // seed() needs fresh host features even on the TensorRT fast path.
+        encoder->deviceOutputsOnly(seeded && !checkingEmpty);
         return encoder->run();
     }
 
@@ -211,23 +211,6 @@ public:
             }
         }
         return true;
-    }
-
-    // A pickup can leave several darts or an out-of-range dart. The locator
-    // expects a single new contact, so check the raw segmentations directly.
-    static bool occupied(const cv::Mat* masks)
-    {
-        constexpr int minArea = 16; // connected pixels at 160 x 90
-        cv::Mat binary, labels, stats, centroids;
-        for(int c=0;c<3;++c)
-        {
-            cv::compare(masks[c],.5,binary,cv::CMP_GE);
-            if(cv::countNonZero(binary)<minArea) continue;
-            const int n=cv::connectedComponentsWithStats(binary,labels,stats,centroids,8);
-            for(int i=1;i<n;++i)
-                if(stats.at<int>(i,cv::CC_STAT_AREA)>=minArea) return true;
-        }
-        return false;
     }
 
     bool locate(const cv::Mat* masks)

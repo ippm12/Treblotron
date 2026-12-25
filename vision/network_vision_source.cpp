@@ -276,6 +276,7 @@ bool NetworkVisionSource::runSession()
     bool creditHeld = false;
     // v5 peers predating explicit collections only sent the latched board level.
     bool previousBoardClear = true;
+    uint32_t firstAfterReset = m_frameSequence + 1;
     auto lastHeard  = std::chrono::steady_clock::now();
 
     // A full rig must contribute three fresh views to each confirmation.
@@ -320,14 +321,18 @@ bool NetworkVisionSource::runSession()
     {
         if(calibrationGeneration()!=revision)
         {
-            m_detections.reset();
-            m_resetRequested.store(true);
+            resetDarts();
             return true; // reconnect with one coherent new Hello
         }
-        if(m_resetRequested.exchange(false, std::memory_order_acq_rel))
+        if(m_detections.consumeReset())
         {
-            m_pendingMisses.store(0);
-            if(!dartSendSimple(sock, DartMsg::Reset)) return false;
+            previousBoardClear = true;
+            firstAfterReset = m_frameSequence + 1;
+            if(!dartSendSimple(sock, DartMsg::Reset))
+            {
+                m_detections.requestReset();
+                return false;
+            }
         }
         for(unsigned n=m_pendingMisses.exchange(0); n>0; --n)
             if(!dartSendSimple(sock,DartMsg::BounceOut)) return false;
@@ -410,6 +415,7 @@ bool NetworkVisionSource::runSession()
             {
                 DartDetectionMsg msg;
                 if(!dartParseDetection(payload, msg)) return false;
+                if(static_cast<int32_t>(msg.sequence-firstAfterReset)<0) break;
 
                 const auto now = std::chrono::steady_clock::now();
                 m_lastDetectionMs.store(
@@ -467,6 +473,7 @@ bool NetworkVisionSource::runSession()
                 if(!previewEnabled()) break;
                 DartPreview preview;
                 if(!dartParsePreview(payload, preview)) return false;
+                if(static_cast<int32_t>(preview.sequence-firstAfterReset)<0) break;
                 publishPreview(std::move(preview));
                 break;
             }
@@ -515,12 +522,6 @@ void NetworkVisionSource::shutdown()
 
     shutdownCameraSystem();
     LOG_INFO(VISION_LOG_ID, "NetworkVisionSource shut down");
-}
-
-
-void NetworkVisionSource::resetDarts()
-{
-    m_resetRequested.store(true, std::memory_order_release);
 }
 
 

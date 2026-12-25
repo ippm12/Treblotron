@@ -8,7 +8,11 @@ The turquoise readout shows the current processing time in milliseconds, the rol
 
 After throw three the readout changes to **Hand only**. In a game, **M**, controller **X** or **mark miss** counts a bounce-out towards the three throws without changing the accepted images. Vision Debug's **M** still saves an example for investigation.
 
-During pickup the hand filter waits for a hand-free interval (one second by default). **Board check** then runs the segmenter once against the saved empty reference, with all prior dart slots cleared. At least 16 connected pixels at or above 0.5 probability in any 160 × 90 mask keep the turn open. **Dart remaining** means Treblotron will retry after another quiet interval. Another hand restarts the timer. Only a clean check advances the turn. The locator stays off throughout pickup, and both pickup timings stay out of the normal detector percentiles.
+Start each game, restart and Vision Debug session with the board clear. Each starts a fresh visit and saves a new empty reference. After the third throw, even a brief verified reach starts pickup. Once the hand has been absent for the configured interval (one second by default), **Board check** runs the segmenter and locator once against the last clean board, with prior masks and tips cleared. The locator uses its normal dart-present decision. No pickup result can score a throw. Pickup timing stays separate from the normal detector percentiles.
+
+**Dart remaining** shows the locator probability from the last check. Vision Debug keeps its mask and heatmap visible while waiting to retry. While the hand stays out, the detector retries every 200 ms at most. A returning hand or interrupted stream restarts the full quiet interval. A negative decision releases the turn once and updates the empty reference. Stray segmentation pixels alone cannot hold the turn. In Mini Golf, a pickup received during a shot is remembered until the ball settles or returns from a hazard.
+
+If you have removed every dart and the game is still waiting for collection, select **Pause → Board is empty** to finish the turn and capture a fresh reference. In Vision Debug use **R / X**.
 
 Let the counter reach 100, then wait another 100 updates to exclude warmup. Report **precision, p50 and p95** on an idle board, during throws and during pickup. The target is 50 ms or less for one update. Do not include time waiting for the confirmation hold in a single inference measurement. Camera gaps, realignment and resets restart the timing window.
 
@@ -60,7 +64,7 @@ Native verification invalidates old receipts first and writes version 2 receipts
 
 ## Implementation
 
-The segmenter uses one shared encoder on the three 320 × 180 live RGB frames. The decoder compares five feature levels with the accepted reference and three prior mask slots per camera. It returns soft 160 × 90 new-dart masks. The Jetson backend keeps live and accepted features on device and copies the confirmed features forward. Pickup restores the original empty features so an unchanged occupied board cannot be mistaken for an empty one simply because no dart is new.
+The segmenter uses one shared encoder on the three 320 × 180 live RGB frames. The decoder compares five feature levels with the accepted reference and three prior mask slots per camera. It returns soft 160 × 90 new-dart masks. The Jetson backend keeps live and accepted features on device and copies the confirmed features forward. Pickup restores the most recent verified empty features so an unchanged occupied board cannot be mistaken for an empty one simply because no dart is new.
 
 The aligned model samples RGB and probabilities separately, then multiplies them. Three masked views, current and historical masks, and three prior tip maps feed the locator. Its event logit must be nonnegative. A weighted 5 × 5 neighbourhood refines the tip. The 720 locator grid and 360 heatmap span the padded 896 field. Cell i maps to (i + 0.5) × 896 / N − 88.5. The debug overlay converts back to canonical coordinates. The game normalizes the blade outer double to radius 1. Outside-double events inside the padded field still advance the reference. See [board alignment](board-alignment.md).
 

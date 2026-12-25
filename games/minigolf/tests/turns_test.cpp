@@ -7,6 +7,44 @@ void test_turns()
     [[maybe_unused]] auto& g=fixture.game;
     [[maybe_unused]] auto& course=fixture.course;
     [[maybe_unused]] auto& base=fixture.base;
+    // Same third stroke and pickup, both before and after the ball settles.
+    // Rotate through the roster and back to the starting player.
+    for(int count:{1,2,4}) for(bool early:{false,true}) {
+        g.teardownCurrentHole();
+        g.m_players.clear(); g.m_players.resize(count);
+        g.m_course=course; g.m_currentHole=0;
+        g.buildCurrentHole(); g.beginNextTurn();
+        for(int turn=0;turn<count;++turn) {
+            assert(g.m_currentPlayer==turn && g.canMarkMiss());
+            g.onMissedThrow(); g.onMissedThrow();
+            g.onDartPositionCalculated(0,.02f);
+            g.update(0);
+            assert(g.awaitingCollection());
+            if(early) {
+                g.onDartsCollected();
+                assert(!g.awaitingCollection());
+                assert(g.getBarInfo().statusText=="Ball moving");
+            }
+            int frame=0;
+            // A settled final shot keeps BallInMotion until collection.
+            while(frame<240 && !g.m_waitingForCollect && g.m_phase==Phase::BallInMotion) {
+                g.update(1.f/60);
+                ++frame;
+            }
+            assert(frame<240);
+            if(!early) {
+                assert(g.m_waitingForCollect);
+                g.onDartsCollected();
+            }
+            assert(g.m_phase==Phase::Aiming);
+            assert(g.m_currentPlayer==(turn+1)%count);
+            assert(g.m_throwsRemainingInTurn==3 && !g.awaitingCollection());
+            assert(g.m_players[turn].strokes[0]==3);
+        }
+        g.onDartPositionCalculated(0,.02f);
+        g.update(0);
+        assert(g.m_players[0].strokes[0]==4);
+    }
     {
         prepare(g,base);
         g.m_phase=Phase::Aiming;
