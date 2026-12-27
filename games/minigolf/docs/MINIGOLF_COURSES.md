@@ -147,9 +147,14 @@ penalty; cascading displacement never adds strokes.
   assignments in Player Settings, including unequal teams and single-member
   teams. Teammates follow their player-list order.
 
+**Honors** determine who tees off. The first player or team in the list starts
+the match. After that, the lowest score on the previous hole earns honors.
+If scores tie for lowest, whoever teed off earliest among the tied players or
+teams keeps priority. Play continues in the usual rotation from that starter.
+
 Alternate shot gives each team one ball and score. Teammates rotate after
 each set of up to three darts, with collecting early counting unused darts as
-misses. The starting teammate advances each hole, as does the starting team.
+misses. The starting teammate advances each hole within each team.
 
 Scramble gives each teammate a set of up to three darts from the team's shared
 position. Completed attempts become stationary numbered result markers, not

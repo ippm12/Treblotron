@@ -500,12 +500,12 @@ uint8_t advanceInterleavedPlayer(uint8_t currentOrderPosition,
 // Team turn tracker
 // ============================================================================
 
-void TeamTurnTracker::init()
+void TeamTurnTracker::init(uint8_t startingTeam)
 {
     m_teams.clear();
-    m_currentTeam = 0;
 
     uint8_t tc = getTeamCount();
+    m_currentTeam = startingTeam < tc ? startingTeam : 0;
     for(uint8_t t = 0; t < tc; t++)
     {
         TeamID tid = getTeamByIndex(t);
@@ -550,15 +550,13 @@ void TeamTurnTracker::advance()
 {
     if(m_teams.empty()) return;
 
-    // Move to next team
-    m_currentTeam = (m_currentTeam + 1) % static_cast<uint8_t>(m_teams.size());
-
-    // Rotate the thrower within the new team
+    // Only the outgoing team used a thrower. Every team starts at slot 0.
     auto& roster = m_teams[m_currentTeam];
     if(!roster.playerIndices.empty())
     {
         roster.nextThrower = (roster.nextThrower + 1) % static_cast<uint8_t>(roster.playerIndices.size());
     }
+    m_currentTeam = (m_currentTeam + 1) % static_cast<uint8_t>(m_teams.size());
 }
 
 

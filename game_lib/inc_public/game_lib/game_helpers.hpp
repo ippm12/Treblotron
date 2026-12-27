@@ -189,7 +189,7 @@ public:
      * Initialize from current team/player data in the players module.
      * Builds internal rosters from getTeamCount()/getPlayerIndicesForTeam().
      */
-    void init();
+    void init(uint8_t startingTeam = 0);
 
     /** Number of teams. */
     uint8_t teamCount() const;
@@ -203,7 +203,7 @@ public:
     /** Team name for team index t. */
     const std::string& teamName(uint8_t teamIndex) const;
 
-    /** Advance to next team. Rotates the thrower within the next team. */
+    /** Rotate the team that just threw, then hand off to the next team. */
     void advance();
 
 private:

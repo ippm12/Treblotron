@@ -9,6 +9,60 @@
 #include <cassert>
 #include <iostream>
 
+static void testTeamOrder()
+{
+    // Interleaved registration. A has One and Three, B has Two and Four.
+    assert(createPlayer("Four")!=INVALID_PLAYER_ID);
+    const auto a=createTeam("A"), b=createTeam("B");
+    assert(a!=INVALID_TEAM_ID && b!=INVALID_TEAM_ID);
+    assert(setPlayerTeam(getPlayerByIndex(1),b)==STATUS_OK);
+    assert(setPlayerTeam(getPlayerByIndex(3),b)==STATUS_OK);
+
+    // Dartfleet uses the same tracker, but either team can win the toss.
+    TeamTurnTracker tracker;
+    tracker.init(1);
+    for(int player : {1,0,3,2,1,0}) {
+        assert(tracker.currentTeam()==player%2 && tracker.currentPlayerIndex()==player);
+        tracker.advance();
+    }
+
+    for(auto scoring : {CricketScoring::Standard,CricketScoring::CutThroat,CricketScoring::NoScore})
+    {
+        CricketGame game(scoring,false,true);
+        assert(game.init(INVALID_FRAME_ID)==STATUS_OK);
+        for(const char* name : {"One","Two","Three","Four","One","Two","Three","Four"})
+        {
+            assert(game.getBarInfo().playerName==name && game.getBarInfo().throwsRemaining==3);
+            for(int i=0;i<3;++i) game.onMissedThrow();
+            assert(game.awaitingCollection() && game.getBarInfo().playerName==name);
+            game.onDartsCollected();
+        }
+        assert(game.getBarInfo().playerName=="One");
+        // A hand before a throw, or a second pickup after a real visit,
+        // must not forfeit a fresh team turn.
+        game.onDartsCollected();
+        assert(game.getBarInfo().playerName=="One");
+        game.onDartPositionCalculated(-90.f,.6f);
+        game.update(0);
+        game.onDartsCollected();
+        game.onDartsCollected();
+        assert(game.getBarInfo().playerName=="Two" && game.getBarInfo().throwsRemaining==3);
+        game.shutdown();
+    }
+    // One player against two. Each team rotates at its own pace.
+    assert(removePlayer(getPlayerByIndex(2))==STATUS_OK);
+    CricketGame game(CricketScoring::Standard,false,true);
+    assert(game.init(INVALID_FRAME_ID)==STATUS_OK);
+    for(const char* name : {"One","Two","One","Four","One","Two"}) {
+        assert(game.getBarInfo().playerName==name);
+        game.onDartPositionCalculated(0,1.2f);
+        game.update(0);
+        game.onDartsCollected();
+    }
+    game.shutdown();
+    std::cout << "PASS Cricket: two full pairs, uneven teams, early and duplicate pickups\n";
+}
+
 #ifdef TREBLOTRON_USE_SIM
 static void testSimulatorHandoff()
 {
@@ -57,10 +111,15 @@ static void testSimulatorHandoff()
     assert(pollFrames());
     tickGameManager();
     assert(game->getBarInfo().playerName == "Three");
-    // No dart detected for Three. One empty-board gesture returns to One.
+    // A second empty-board signal must leave Three's fresh visit intact.
     click(300, 620);
     assert(pollFrames());
     tickGameManager();
+    tickGameManager();
+    assert(game->getBarInfo().playerName == "Three" && game->getBarInfo().throwsRemaining == 3);
+    for(int i=0;i<3;++i) game->onMissedThrow();
+    click(300,620);
+    assert(pollFrames());
     tickGameManager();
     assert(game->getBarInfo().playerName == "One" && game->getBarInfo().throwsRemaining == 3);
     // A pickup during pause can complete a turn already waiting for collection.
@@ -115,7 +174,10 @@ int main()
     game.onDartsCollected();
     game.update(0);
     assert(game.getBarInfo().playerName == "Three" && game.getBarInfo().throwsRemaining == 3);
-    // Unreported bounce-outs also end with a single gesture.
+    // A pickup alone cannot skip Three. A recorded miss starts the visit.
+    game.onDartsCollected();
+    assert(game.getBarInfo().playerName == "Three" && game.getBarInfo().throwsRemaining == 3);
+    game.onMissedThrow();
     game.onDartsCollected();
     game.update(0);
     assert(game.getBarInfo().playerName == "One" && game.getBarInfo().throwsRemaining == 3);
@@ -123,6 +185,7 @@ int main()
 #ifdef TREBLOTRON_USE_SIM
     testSimulatorHandoff();
 #endif
+    testTeamOrder();
     shutdownPlayersModule();
     shutdownFrameModule();
     std::cout << "PASS cricket/turns\n";

@@ -235,6 +235,7 @@ class MiniGolfGame : public Game
         float   m_phaseTimer        = 0.0f;
         uint8_t m_currentHole       = 0;
         uint8_t m_cascadeParticipants = 0;
+        uint8_t m_holeStarter       = 0;
         uint8_t m_currentPlayer     = 0;
         // Each turn the active player gets up to 3 throws (or fewer if the
         // stroke cap would be exceeded). Counts down per stroke; turn

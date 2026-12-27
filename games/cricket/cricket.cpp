@@ -6,6 +6,7 @@
 
 #include "cricket.hpp"
 #include "dart/dart_defs.hpp"
+#include "dart/dart_detection.hpp"
 #include "frame/render_queue.hpp"
 #include "game_lib/game_manager.hpp"
 #include "game_lib/palette.hpp"
@@ -387,6 +388,9 @@ void CricketGame::update(float deltaTime)
 void CricketGame::onDartsCollected()
 {
     if(m_gameOver) return;
+    // A hand at startup or a repeat pickup belongs to no new visit.
+    // Detected darts and explicit misses both consume a throw.
+    if(m_throwsRemaining == DARTS_PER_VISIT && !m_waitingForCollect) return;
 
     m_hitSegments.clear();
     m_hitPositions.clear();
@@ -412,7 +416,7 @@ void CricketGame::onDartsCollected()
     {
         m_currentPlayerIndex = (m_currentPlayerIndex + 1) % getPlayerCount();
     }
-    m_throwsRemaining = 3;
+    m_throwsRemaining = DARTS_PER_VISIT;
     m_statusText = "Waiting for Throw";
 
     updateBoardColors();

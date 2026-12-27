@@ -31,7 +31,8 @@ void test_team_play()
         g.onDartsCollected(); g.onDartsCollected();
         assert(g.m_currentPlayer==0 && g.activeMember()==2 && g.m_players[0].strokes[0]==6);
         g.advanceToNextHole(); g.beginNextTurn();
-        assert(g.m_teams[0].cursor==1 && g.m_currentPlayer==1);
+        // Tied team scores keep honors with A, whose starting member still rotates.
+        assert(g.m_currentPlayer==0 && g.activeMember()==1);
     }
     {
         setupTeams(TeamMode::Scramble);
@@ -85,6 +86,12 @@ void test_team_play()
         assert(!b2Body_IsValid(g.m_players[0].ballBody));
         assert(g.m_teams[0].attempts.empty() && g.m_currentPlayer==1);
         assert(g.m_players[1].strokes[0]==0);
+        g.m_players[1].strokes[0]=2;
+        g.holeOutPlayer(1); g.onBallSettled(); g.onDartsCollected();
+        if(mode==TeamMode::Scramble) g.chooseScramble(0);
+        assert(g.m_phase==Phase::HoleTransition);
+        g.advanceToNextHole(); g.beginNextTurn();
+        assert(g.m_currentPlayer==1 && g.activeMember()==3);
     }
     g.teardownCurrentHole(); g.m_options={}; g.m_teams.clear();
     shutdownPlayersModule();

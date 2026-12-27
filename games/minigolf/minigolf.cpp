@@ -260,7 +260,6 @@ Status MiniGolfGame::init(FrameID frameId)
     }
 
     m_currentHole           = 0;
-    m_currentPlayer         = m_teams.empty() ? 0 : static_cast<uint8_t>(m_currentHole%m_teams.size());
     m_phase                 = Phase::HoleIntro;
     m_phaseTimer            = 0.0f;
     m_settleTimer           = 0.0f;
@@ -425,8 +424,8 @@ void MiniGolfGame::buildCurrentHole()
         team.cursor=m_currentHole%team.members.size();
         team.attemptsTaken=0; team.attempts.clear(); team.attemptStarted=false;
     }
-    // First player who hasn't finished
-    m_currentPlayer         = m_teams.empty() ? 0 : static_cast<uint8_t>(m_currentHole%m_teams.size());
+    if(m_currentHole == 0) m_holeStarter = 0;
+    m_currentPlayer         = m_holeStarter;
     m_phase                 = Phase::HoleIntro;
     m_phaseTimer            = 0.0f;
     m_settleTimer           = 0.0f;
@@ -1271,6 +1270,17 @@ void MiniGolfGame::advanceToNextHole()
         m_gameOverCursor    = 0;
         m_waitingForCollect = false;
         return;
+    }
+
+    // Award honors in the previous tee order so a tie keeps the earlier starter.
+    const uint8_t previousStarter = m_holeStarter;
+    const uint8_t previousHole = m_currentHole - 1;
+    const uint8_t n = static_cast<uint8_t>(m_players.size());
+    for(uint8_t step = 1; step < n; ++step)
+    {
+        const uint8_t candidate = (previousStarter + step) % n;
+        if(m_players[candidate].strokes[previousHole] < m_players[m_holeStarter].strokes[previousHole])
+            m_holeStarter = candidate;
     }
     buildCurrentHole();
 }

@@ -7,6 +7,28 @@ void test_turns()
     [[maybe_unused]] auto& g=fixture.game;
     [[maybe_unused]] auto& course=fixture.course;
     [[maybe_unused]] auto& base=fixture.base;
+    {
+        g.m_players.resize(3);
+        g.m_course=course;
+        g.buildCurrentHole();
+        g.beginNextTurn();
+        auto finish=[&](uint8_t player, uint8_t strokes) {
+            assert(g.m_currentPlayer==player && g.m_throwsRemainingInTurn==3);
+            g.m_players[player].strokes[g.m_currentHole]=strokes;
+            g.holeOutPlayer(player);
+            g.onBallSettled();
+            g.onDartsCollected();
+        };
+        finish(0,3); finish(1,1); finish(2,3);
+        g.advanceToNextHole(); g.beginNextTurn();
+        // Player 1 earned honors and keeps them when player 0 ties.
+        finish(1,2); finish(2,3); finish(0,2);
+        g.advanceToNextHole(); g.beginNextTurn();
+        // Player 1 still leads overall, but 2 teed off before fellow low scorer 0.
+        finish(1,3); finish(2,2); finish(0,2);
+        g.advanceToNextHole(); g.beginNextTurn();
+        assert(g.m_currentPlayer==2 && g.m_players[2].hasSpawned);
+    }
     // Same third stroke and pickup, both before and after the ball settles.
     // Rotate through the roster and back to the starting player.
     for(int count:{1,2,4}) for(bool early:{false,true}) {

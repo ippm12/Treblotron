@@ -15,12 +15,13 @@ static void hit(Game& game, int section, float radius)
     game.update(0);
 }
 
-static void passSecondPlayer(Game& game)
+static void passSecondPlayer(Game& game, bool markMisses=false)
 {
     assert(game.awaitingCollection() && game.getBarInfo().playerName == "One");
     game.onDartsCollected();
     assert(game.getBarInfo().playerName == "Two" && game.getBarInfo().throwsRemaining == 3);
-    game.onDartsCollected(); // Unreported bounce-outs.
+    if(markMisses) for(int i=0;i<3;++i) game.onMissedThrow();
+    game.onDartsCollected();
     assert(game.getBarInfo().playerName == "One" && game.getBarInfo().throwsRemaining == 3);
 }
 
@@ -31,7 +32,7 @@ static void testCricket()
     for(int section = 20; section >= 15; --section)
     {
         hit(game, section, 0.60f); // Triple closes the target.
-        if(game.awaitingCollection()) passSecondPlayer(game);
+        if(game.awaitingCollection()) passSecondPlayer(game,true);
     }
     hit(game, 0, 0.0f); // Two bull marks.
     assert(!game.awaitingCollection());
@@ -39,6 +40,36 @@ static void testCricket()
     assert(game.awaitingCollection());
     game.onDartsCollected();
     assert(game.getBarInfo().state == GameState::Blank);
+    game.shutdown();
+}
+
+static void testCricketTeamScoring()
+{
+    // The first team receives existing players when it is created.
+    assert(createPlayer("Three")!=INVALID_PLAYER_ID);
+    assert(createPlayer("Four")!=INVALID_PLAYER_ID);
+    assert(createTeam("A")!=INVALID_TEAM_ID);
+    const auto b=createTeam("B");
+    assert(b!=INVALID_TEAM_ID);
+    for(int i : {2,3}) assert(setPlayerTeam(getPlayerByIndex(i),b)==STATUS_OK);
+    CricketGame game(CricketScoring::Standard,false,true);
+    assert(game.init(INVALID_FRAME_ID)==STATUS_OK);
+    int turn=0;
+    for(const char* name : {"One","Three","Two","Four"}) {
+        game.onDartsCollected(); // Spurious or duplicate signal.
+        assert(game.getBarInfo().playerName==name);
+        const int team=turn%2;
+        assert(game.m_currentPlayerIndex==team);
+        hit(game,20-team,turn<2 ? .60f : .75f);
+        game.onMissedThrow();
+        game.onMissedThrow();
+        assert(game.awaitingCollection() && game.getBarInfo().playerName==name);
+        game.onDartsCollected();
+        ++turn;
+    }
+    // Each second teammate scored on the number closed by their first.
+    assert(game.m_players[0].score==20 && game.m_players[1].score==19);
+    assert(game.getBarInfo().playerName=="One");
     game.shutdown();
 }
 
@@ -193,6 +224,7 @@ int main()
     testDartfleet(VolleySize::Three,3);
     testDartfleet(VolleySize::Salvo,3);
     testMissControls();
+    testCricketTeamScoring();
     shutdownPlayersModule();
     shutdownFrameModule();
     std::cout << "PASS Cricket closing and win, X01 bust and checkout, Dartfleet volleys\n";

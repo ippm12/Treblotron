@@ -83,6 +83,13 @@ or scramble, and create or edit courses with the
 Dartfleet, Cricket and Mini Golf have team modes, so an evening with six people
 does not turn into six separate scores. X01 is per player.
 
+In Cricket, set each player's team with left or right in Player Settings,
+then turn **Teams** on in Cricket. Teams take turns in team order. Each team
+starts with its first listed player and rotates through its own roster.
+For two pairs, the order is **A1 → B1 → A2 → B2**. A pickup before any
+dart or marked miss leaves the current player up. If all three darts
+bounce out, mark the misses before signaling collection.
+
 ### Bounce-outs and complete misses
 
 Press **M**, controller **X** (west), or click **mark miss** once for a throw

@@ -134,9 +134,8 @@ Status DartfleetGame::init(FrameID frameId)
             m_phase = DartfleetPhase::ConfigError;
             return STATUS_OK;
         }
-        m_turnTracker.init();
-        m_teamNames[0] = m_turnTracker.teamName(0);
-        m_teamNames[1] = m_turnTracker.teamName(1);
+        m_teamNames[0] = getTeamName(getTeamByIndex(0));
+        m_teamNames[1] = getTeamName(getTeamByIndex(1));
     }
     else
     {
@@ -668,9 +667,8 @@ void DartfleetGame::onPlacementFinishTeam()
 
         if(m_teamsMode)
         {
-            // The TeamTurnTracker walks teams in registration order starting
-            // at team 0. Advance once if attacker should be team 1.
-            if(m_attackingTeam == 1) m_turnTracker.advance();
+            // Choosing a starting team consumes no player's turn.
+            m_turnTracker.init(m_attackingTeam);
         }
 
         m_phase      = DartfleetPhase::FirstTeamReveal;
