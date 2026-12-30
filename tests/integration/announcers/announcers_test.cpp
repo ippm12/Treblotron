@@ -6,6 +6,7 @@
 #include "game_lib/game_registry.hpp"
 #include "players/players.hpp"
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <cassert>
 #include <iostream>
 
@@ -151,14 +152,18 @@ static void testFleet()
     auto& radio = game.m_operator;
     assert(SDL_PauseAudioDevice(fx.m_device));
     assert(SDL_PauseAudioDevice(radio.m_device));
-    game.m_phase = DartfleetPhase::PlacementTeam0;
-    for(int i = 0; i < 3; ++i)
+    for(int team = 0; team < 2; ++team)
     {
-        game.onPlacementConfirmShip();
-        expectClips(fx, {"place"});
+        game.onKeyDown(SDLK_RETURN); // Dismiss the privacy screen.
+        for(int i = 0; i < 3; ++i)
+        {
+            game.onPlacementConfirmShip();
+            expectClips(fx, {"place"});
+        }
+        game.onPlacementFinishTeam();
+        expectClips(fx, {"ready"});
     }
-    game.onPlacementFinishTeam();
-    expectClips(fx, {"ready"});
+    assert(game.m_phase == DartfleetPhase::FirstTeamReveal);
     game.m_phase = DartfleetPhase::PlayerTurn;
     game.m_attackingTeam = 0;
     game.m_throwsRemainingInVolley = 3;
@@ -200,6 +205,30 @@ static void testFleet()
     expectEffect(fx, "victory", 1, .20f);
     expectEffect(radio, "victory", 0, 1.1f);
     assert(game.m_phase == DartfleetPhase::GameOver);
+
+    // The two smaller ships share all four calls before the rotation repeats.
+    const auto order = radio.m_variants.at("sunk").names;
+    auto sorted = order;
+    std::sort(sorted.begin(), sorted.end());
+    assert((sorted == std::vector<std::string>{"sunk-a", "sunk-b", "sunk-c", "sunk-d"}));
+    for(size_t i = 0; i <= order.size(); ++i)
+    {
+        game.m_lastSunkShipIdx = 1 + (i % 2);
+        game.playShot(DartfleetGame::Shot::Sunk);
+        expectEffect(radio, order[i % order.size()].c_str(), 0, .85f);
+    }
+
+    // The radio has four takes per hit or miss. Effects continue their two-take cycle.
+    for(const char* clip : {"hit-b", "hit-c", "hit-d", "hit-a"})
+    {
+        game.playShot(DartfleetGame::Shot::Hit);
+        expectEffect(radio, clip, 0, .55f);
+    }
+    for(const char* clip : {"miss-c", "miss-d", "miss-a"})
+    {
+        game.playShot(DartfleetGame::Shot::Miss);
+        expectEffect(radio, clip, 0, .75f);
+    }
     game.shutdown();
 }
 
@@ -300,7 +329,7 @@ static void testCaddie()
     const auto rim = game.m_course.holes[1].cupRadius + BALL_RADIUS_PX;
     game.processDart({0, .2f});
     game.updateBallMotion(3.1f);
-    expectClips(caddie, {"rolling"});
+    expectClips(caddie, {}); // Long putts stay quiet until the ball settles.
     game.updateBallMotion(.1f);
     expectClips(caddie, {});
     p.shotStart = {cup.x - 10 * rim, cup.y};

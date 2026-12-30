@@ -56,7 +56,7 @@ A shot hits the nearest undamaged section its circle touches. Blue rings
 show the full radius of each miss. The [final radar](docs/images/ui/fleet-victory.png)
 reveals both fleets alongside all recorded shots. Play with teams of up
 to three and choose each fleet's ship size.
-[Watch a hit and a ship sinking](docs/images/ui/dartfleet.mp4).
+[Watch a splash, a hit and a ship sinking](docs/images/ui/dartfleet.mp4).
 
 </td>
 <td width="33%" valign="top">
@@ -165,10 +165,12 @@ Cut-throat. The **Pub Commentator** calls special darts and the crowd
 celebrates a win after pickup.
 
 **Dartfleet** uses a clunk for placement, sonar when a fleet is ready and a
-bell at turn changes. Water misses alternate between two splashes. A direct
+bell at turn changes. Water splashes at the point of impact and fades to
+a blue ring. Manually marked misses splash between the boards. A direct
 repeat on a damaged section ricochets if no fresh section is within reach.
-The **Radio Operator** calls the results. Sinking a ship and destroying the
-fleet have separate sounds.
+The **Radio Operator** cycles through four hit calls and four miss calls.
+Each match shuffles four sinking calls for patrol boats and submarines.
+The battleship and the final victory have their own calls.
 
 Mini Golf's **Kiwi Caddie** calls honors and announces each finished hole's
 score relative to par. “Nice shot!” precedes the score only when the ball

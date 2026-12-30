@@ -902,7 +902,6 @@ void MiniGolfGame::processDart(const DartPosition& pos)
     m_phase         = Phase::BallInMotion;
     m_puttPending   = true;
     m_puttDistancePx = 0.0f;
-    m_puttTime      = 0.0f;
     m_settleTimer   = 0.0f;
     m_lastShotHoled = false;
 }
@@ -1133,13 +1132,6 @@ void MiniGolfGame::updateBallMotion(float deltaTime)
     }
     else
     {
-        // Only call unusually long rolls, once per stroke.
-        constexpr float longRoll = 3.0f;
-        if(m_puttPending && m_puttTime < longRoll)
-        {
-            m_puttTime += deltaTime;
-            if(m_puttTime >= longRoll) m_caddie.play("rolling");
-        }
         m_settleTimer = 0.0f;
     }
 }

@@ -47,7 +47,7 @@ stay with the intermediate assets under `build/figassets/` by default.
 |---|---|---|
 | X01 | [Remaining score and visit](ui/x01.png) | [Collect darts](ui/collect.png) |
 | Cricket | [Marks and points](ui/cricket.png) | [Chalk animation](ui/cricket.mp4) · [Cut-throat scoring](ui/cricket-cut.png) · [Game setup](ui/cricket-setup.png) |
-| Dartfleet | [Battle radar](ui/dartfleet.png) | [Hit and sinking animation](ui/dartfleet.mp4) · [Fleet placement](ui/placement.png) · [Final radar](ui/fleet-victory.png) |
+| Dartfleet | [Battle radar](ui/dartfleet.png) | [Splash, hit and sinking animation](ui/dartfleet.mp4) · [Fleet placement](ui/placement.png) · [Final radar](ui/fleet-victory.png) |
 | Mini Golf | [Treble Beach](ui/minigolf.png) | [Live records](ui/scorecard.png) · [Final scorecard](ui/scorecard-final.png) |
 
 The [player list](ui/players.png), [audio controls](ui/settings.png),
@@ -65,9 +65,9 @@ Set `CRICKET_CAPTURE=1` for the 30 fps Cricket sequence. The clip uses
 the game's existing chalk sounds and commentary. Watch the single and
 double on 16, the treble on 15, then both bull rings and a scoring bull.
 
-Set `DARTFLEET_CAPTURE=1` when running the GUI suite to save 150 numbered
-frames at 30 fps. The preview combines them with the existing Dartfleet
-cannon, impact, radio and sinking clips at the game's playback delays.
+Set `DARTFLEET_CAPTURE=1` when running the GUI suite to save 216 numbered
+frames at 30 fps. The preview combines them with Dartfleet’s cannon,
+splash, impact, radio and sinking clips at the game’s playback delays.
 
 The GUI suite reports median and 95th percentile draw time over 60 frames
 after warm-up at 1920 × 1080. It uses the SDL software renderer with a fixed

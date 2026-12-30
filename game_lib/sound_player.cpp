@@ -75,9 +75,14 @@ bool SoundPlayer::load(const std::string& assetDirectory, std::size_t voices, Au
     {
         const std::string name(*file);
         auto clip = loadWav(root + "/" + name);
-        if(!clip.empty()) m_clips.emplace(name.substr(0, name.size() - 4), std::move(clip));
+        if(clip.empty()) continue;
+        const auto stem = name.substr(0, name.size() - 4);
+        m_clips.emplace(stem, std::move(clip));
+        if(stem.size() > 2 && stem[stem.size()-2] == '-' && stem.back() >= 'a' && stem.back() <= 'z')
+            m_variants[stem.substr(0, stem.size()-2)].names.push_back(stem);
     }
     SDL_free(files);
+    for(auto& [base, group] : m_variants) std::sort(group.names.begin(), group.names.end());
     if(m_clips.empty() || !SDL_InitSubSystem(SDL_INIT_AUDIO)) return false;
     m_device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &format);
     if(!m_device)
@@ -110,7 +115,7 @@ void SoundPlayer::close()
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
     }
     m_clips.clear();
-    m_useSecond.clear();
+    m_variants.clear();
 }
 
 bool SoundPlayer::has(const std::string& name) const
@@ -146,12 +151,22 @@ float SoundPlayer::queuedSeconds() const
            static_cast<float>(format.freq * sizeof(int16_t));
 }
 
+void SoundPlayer::shuffleVariants(const std::string& base, std::mt19937& rng)
+{
+    auto it = m_variants.find(base);
+    if(it == m_variants.end()) return;
+    auto& variants = it->second;
+    std::shuffle(variants.names.begin(), variants.names.end(), rng);
+    variants.next = 0;
+}
+
 bool SoundPlayer::playVariant(const std::string& base, float gain, float delaySeconds)
 {
-    auto& second = m_useSecond[base];
-    if(!playEffect(base + (second ? "-b" : "-a"), gain, delaySeconds))
-        return playEffect(base + (second ? "-a" : "-b"), gain, delaySeconds);
-    second = !second;
+    auto it = m_variants.find(base);
+    if(it == m_variants.end()) return false;
+    auto& variants = it->second;
+    if(!playEffect(variants.names[variants.next], gain, delaySeconds)) return false;
+    variants.next = (variants.next + 1) % variants.names.size();
     return true;
 }
 

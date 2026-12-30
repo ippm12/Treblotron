@@ -116,9 +116,20 @@ int main(int argc, char**)
     place(0, 0, -48, -92, .41f, 1);
     place(0, 1, 64, 63, -1.05f, 3);
     place(0, 2, -109, 73, .25f, 0);
-    fleet->processDart({166,.68f});
-    assert(left.misses.size() == 1);
     right.misses.push_back({fleet->boardCenterX(0) + 132, 405});
+    const bool saveFrames = SDL_getenv("DARTFLEET_CAPTURE") != nullptr;
+    for(int frame = 0; frame < 66; ++frame)
+    {
+        if(frame == 6) fleet->processDart({166,.68f});
+        fleet->update(1.f/30);
+        if(frame == 16)
+        {
+            assert(left.misses.size() == 1 && left.misses.front().splashLeft > 0);
+            capture(gm, "fleet-splash", bench);
+        }
+        if(saveFrames) capture(gm, ("fleet-frame-" + std::to_string(frame)).c_str(), false);
+    }
+    assert(left.misses.front().splashLeft == 0);
     capture(gm, "dartfleet", bench);
 
     auto fire = [&](const DartfleetShip& ship, int cell) {
@@ -130,8 +141,6 @@ int main(int argc, char**)
         fleet->processDart({std::atan2(y-cy, x-cx)*180.f/3.14159265f, std::hypot(x-cx, y-cy)/(edge-cx)});
     };
     auto& battleship = left.ships[0];
-    // Set DARTFLEET_CAPTURE to save the 30 fps sequence alongside the stills.
-    const bool saveFrames = SDL_getenv("DARTFLEET_CAPTURE") != nullptr;
     for(int frame = 0; frame < 150; ++frame)
     {
         if(frame == 15) fire(battleship, 2);
@@ -150,7 +159,7 @@ int main(int argc, char**)
             capture(gm, "fleet-blast", bench);
         }
         if(frame == 113) capture(gm, "fleet-sunk", false);
-        if(saveFrames) capture(gm, ("fleet-frame-" + std::to_string(frame)).c_str(), false);
+        if(saveFrames) capture(gm, ("fleet-frame-" + std::to_string(frame + 66)).c_str(), false);
     }
     assert(fleet->m_shipSunkTimer == 0);
     for(const auto& cell : battleship.cells) assert(cell.impactLeft == 0);
@@ -165,7 +174,11 @@ int main(int argc, char**)
     const float remaining = right.ships[0].cells[1].impactLeft;
     fire(right.ships[0], 1);
     assert(right.ships[0].cells[1].impactLeft == remaining && right.misses.size() == 2);
+    assert(right.misses.back().splashLeft == 0); // Ricochet.
     fleet->onMissedThrow();
+    fleet->update(.25f);
+    assert(fleet->m_unlocatedSplash > 0 && right.misses.size() == 2);
+    capture(gm, "fleet-manual-miss", false);
     fleet->onDartsCollected();
     fire(left.ships[1], 0);
     fire(left.ships[1], 1);

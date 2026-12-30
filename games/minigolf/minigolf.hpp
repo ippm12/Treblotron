@@ -250,7 +250,6 @@ class MiniGolfGame : public Game
         std::unordered_map<std::string, bool> m_cupVariant;
         bool         m_puttPending = false;
         float        m_puttDistancePx = 0.0f;
-        float        m_puttTime = 0.0f;
 
         FontID       m_fontId      = INVALID_FONT_ID;
         FontID       m_largeFontId = INVALID_FONT_ID;

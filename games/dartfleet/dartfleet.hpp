@@ -89,6 +89,7 @@ struct DartfleetMiss
 {
     float x = 0.0f;
     float y = 0.0f;
+    float splashLeft = 0.0f;
 };
 
 
@@ -210,6 +211,7 @@ class DartfleetGame : public Game
         uint8_t        m_lastSunkTeamIdx   = 0;
         uint8_t        m_lastSunkShipIdx   = 0;
         float          m_phaseTimer        = 0.0f;  // FirstTeamReveal countdown
+        float          m_unlocatedSplash = 0.0f; // Manual misses have no board coordinates.
         float          m_shipSunkTimer     = 0.0f;  // counts down while banner shown
         bool           m_waitingForCollect = false;
         bool           m_pulseOn           = true;

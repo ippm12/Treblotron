@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <random>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -38,12 +39,19 @@ public:
     bool play(const std::string& name);
     bool playSequence(const std::vector<std::string>& names);
     bool playEffect(const std::string& name, float gain = 1.0f, float delaySeconds = 0.0f);
+    // Cycle through available lettered clips (base-a, base-b, ...) in order unless shuffled.
+    void shuffleVariants(const std::string& base, std::mt19937& rng);
     bool playVariant(const std::string& base, float gain = 1.0f, float delaySeconds = 0.0f);
     float queuedSeconds() const;
 
 private:
     AudioGroup m_group = AudioGroup::Announcers;
-    std::unordered_map<std::string, bool> m_useSecond;
+    struct Variants
+    {
+        std::vector<std::string> names;
+        std::size_t next = 0;
+    };
+    std::unordered_map<std::string, Variants> m_variants;
     uint32_t m_device = 0;
     std::vector<SDL_AudioStream*> m_streams;
     std::unordered_map<std::string, std::vector<uint8_t>> m_clips;

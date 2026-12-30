@@ -175,6 +175,7 @@ Status DartfleetGame::init(FrameID frameId)
     m_waitingForCollect = false;
     m_phaseTimer        = 0.0f;
     m_shipSunkTimer     = 0.0f;
+    m_unlocatedSplash   = 0.0f;
     m_pulseOn           = true;
     m_pulseTimer        = 0.0f;
     if(m_audio.effects) m_effects.load("assets/games/dartfleet/audio/effects", 8, AudioGroup::Effects);
@@ -304,11 +305,16 @@ uint8_t DartfleetGame::getMaxPlayers() const
 
 void DartfleetGame::update(float deltaTime)
 {
-    // Use elapsed game time for the explosions and their matching audio.
+    // Both effects share the cannon delay and freeze with the game clock.
+    m_unlocatedSplash = std::max(0.f, m_unlocatedSplash - deltaTime);
     for(auto& team : m_teams)
+    {
+        for(auto& miss : team.misses)
+            miss.splashLeft = std::max(0.f, miss.splashLeft - deltaTime);
         for(auto& ship : team.ships)
             for(auto& cell : ship.cells)
                 cell.impactLeft = std::max(0.f, cell.impactLeft - deltaTime);
+    }
     m_shipSunkTimer = std::max(0.f, m_shipSunkTimer - deltaTime);
 
     // The game manager clamps deltaTime to 0.25s, but a quarter-second
@@ -502,6 +508,10 @@ void DartfleetGame::render()
     if(m_phase == DartfleetPhase::PlayerTurn)
     {
         renderActiveSideHighlight();
+        // Keep manual misses between the radars, away from actual shots.
+        if(m_unlocatedSplash > 0)
+            FleetImpact::enqueue(fid, 960, 710, 2 * SHOT_RADIUS, FleetImpact::duration - m_unlocatedSplash,
+                                 FleetImpact::Kind::Splash);
     }
 
     if(m_phase == DartfleetPhase::FirstTeamReveal)
@@ -705,6 +715,8 @@ void DartfleetGame::onPlacementFinishTeam()
         std::mt19937 gen(rd());
         std::uniform_int_distribution<int> dist(0, 1);
         m_attackingTeam = static_cast<uint8_t>(dist(gen));
+        // Many matches end before all four ordinary sinking calls can play.
+        m_operator.shuffleVariants("sunk", gen);
 
         if(m_teamsMode)
         {
@@ -856,7 +868,10 @@ void DartfleetGame::playShot(Shot shot)
             break;
         case Shot::Sunk:
             m_effects.playEffect("sink", 1.0f, impact);
-            m_operator.playEffect(m_lastSunkShipIdx == 0 ? "battleship" : "sunk", 1.0f, 0.85f);
+            if(m_lastSunkShipIdx == 0)
+                m_operator.playEffect("battleship", 1.0f, 0.85f);
+            else
+                m_operator.playVariant("sunk", 1.0f, 0.85f);
             break;
         case Shot::Victory:
             m_effects.playEffect("victory", 1.0f, impact);
@@ -906,7 +921,7 @@ void DartfleetGame::processDart(const DartPosition& pos)
 
     if(targetShip < 0)
     {
-        dst.misses.push_back({wx, wy});
+        dst.misses.push_back({wx, wy, shot == Shot::Miss ? FleetImpact::lifetime : 0.f});
     }
     else
     {
@@ -984,6 +999,7 @@ void DartfleetGame::onMissedThrow()
     if(m_waitingForCollect)                   return;
     if(m_throwsRemainingInVolley == 0)        return;
 
+    m_unlocatedSplash = FleetImpact::lifetime;
     playShot(Shot::Miss);
     ++m_teams[m_attackingTeam].darts;
     m_throwsRemainingInVolley--;
@@ -1191,7 +1207,12 @@ void DartfleetGame::renderBoardOverlays(uint8_t boardSideIdx)
     }
 
     for(const auto& miss : st.misses)
+    {
         renderRadarImage(m_missMarker, miss.x + xShift, miss.y, 2 * SHOT_RADIUS, 2 * SHOT_RADIUS, Z_MISS_RING);
+        if(miss.splashLeft > 0)
+            FleetImpact::enqueue(getFrameId(), miss.x + xShift, miss.y, 2 * SHOT_RADIUS,
+                                 FleetImpact::duration - miss.splashLeft, FleetImpact::Kind::Splash);
+    }
 
     // Queue effects last so every blast draws over its own marker and deck.
     for(const auto& ship : st.ships)
