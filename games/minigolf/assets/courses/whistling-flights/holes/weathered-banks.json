@@ -2,7 +2,7 @@
     "formatVersion": 2,
     "id": "weathered-banks",
     "name": "The Broken Chapel",
-    "par": 5,
+    "par": 3,
     "bounds": {
         "topLeft": [ 180, 155 ],
         "bottomRight": [ 1230, 855 ]

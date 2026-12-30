@@ -127,11 +127,92 @@ static void testCaddie()
     p.shotStart = {cup.x - 8 * rim, cup.y};
     game.holeOutPlayer(0);
     game.onBallSettled();
-    expectClips(caddie, {"what-a-putt"});
+    expectClips(caddie, {"nice-shot","par"});
     game.onDartsCollected();
-    game.onPauseAction(0);
     expectClips(caddie, {});
+    game.onPauseAction(0);
+    expectClips(caddie, {"yikes"});
     game.shutdown();
+}
+
+static void testHoleScores()
+{
+    using namespace MiniGolf;
+    GameOptions options;
+    options.soundEffects = false;
+    MiniGolfGame game(CourseId::TestHole, options);
+    assert(game.init(INVALID_FRAME_ID) == STATUS_OK);
+    auto& caller = game.m_caddie;
+    assert(caller.ready() && SDL_PauseAudioDevice(caller.m_device));
+    auto& hole = game.m_course.holes[0];
+    auto& player = game.m_players[0];
+    auto start = [&](int par, int previous) {
+        game.teardownCurrentHole();
+        hole = CourseHole{};
+        hole.areaBottomRight = {1000,800};
+        hole.startPos = {200,400};
+        hole.cupPos = {260,400};
+        hole.cupRadius = 30;
+        hole.par = par;
+        player.strokes[0] = previous;
+        game.buildCurrentHole();
+        game.beginNextTurn();
+    };
+    auto finish = [&] {
+        b2Body_SetTransform(player.ballBody,game.m_world->pixelsToMeters(260,400),b2Rot_identity);
+        game.updateCupInteraction(.01f);
+        assert(player.holedOut[0]);
+        game.onBallSettled();
+    };
+    auto check = [&](int par, int strokes, const char* score) {
+        start(par,strokes-1);
+        game.processDart({0,.1f});
+        finish();
+        expectClips(caller,{score});
+        game.onDartsCollected();
+        expectClips(caller,{});
+    };
+    check(3,1,"hole-in-one");
+    check(5,2,"albatross");
+    check(4,2,"eagle");
+    check(3,2,"birdie");
+    check(3,3,"par");
+    check(3,4,"bogey");
+    check(3,5,"double-bogey");
+    check(3,6,"triple-bogey");
+    check(3,7,"yikes");
+    check(3,8,"yikes");
+    start(3,7);
+    game.onMissedThrow();
+    expectClips(caller,{"yikes"});
+    game.onDartsCollected();
+    expectClips(caller,{});
+
+    // A bank earns praise even on a short putt with effects disabled.
+    start(3,3);
+    game.spawnBall(0,{22,400});
+    game.processDart({180,.45f});
+    game.stepCoursePhysics(.08f);
+    assert(game.m_trickyPutt);
+    finish();
+    expectClips(caller,{"nice-shot","bogey"});
+    game.shutdown();
+
+    options.teams = TeamMode::Scramble;
+    MiniGolfGame scramble(CourseId::TestHole, options);
+    assert(scramble.init(INVALID_FRAME_ID) == STATUS_OK);
+    auto& voice = scramble.m_caddie;
+    assert(voice.ready() && SDL_PauseAudioDevice(voice.m_device));
+    scramble.beginNextTurn();
+    scramble.processDart({0,.3f});
+    scramble.m_players[0].shotStart = {0,0};
+    scramble.holeOutPlayer(0);
+    scramble.onBallSettled();
+    scramble.onDartsCollected();
+    expectClips(voice,{});
+    scramble.chooseScramble(0);
+    expectClips(voice,{"nice-shot","hole-in-one"});
+    scramble.shutdown();
 }
 
 static void testEffects()
@@ -172,6 +253,9 @@ static void testEffects()
         setBodyVelocityPx(*game.m_world,player.ballBody,speed,0);
     };
 
+    start();
+    game.processDart({0,.5f});
+    expect({"putt"});
     hole.startPos.x = 24;
     start(-300);
     game.stepCoursePhysics(.1f);
@@ -292,6 +376,7 @@ int main()
     for(const char* name : {"One", "Two"}) assert(createPlayer(name) != INVALID_PLAYER_ID);
     testCaller();
     testCaddie();
+    testHoleScores();
     testEffects();
     testConcurrentPlayback();
     for(const auto& desc : getRegisteredGames())

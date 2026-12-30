@@ -2,7 +2,7 @@
     "formatVersion": 2,
     "id": "final-flight",
     "name": "The Compass Rose",
-    "par": 5,
+    "par": 3,
     "bounds": {
         "topLeft": [ 165, 155 ],
         "bottomRight": [ 1245, 855 ]

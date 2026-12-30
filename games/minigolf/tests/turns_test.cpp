@@ -20,6 +20,7 @@ void test_turns()
             g.onDartsCollected();
         };
         finish(0,3); finish(1,1); finish(2,3);
+        assert(g.roundScore(1).relative==-2 && g.roundScore(0).relative==0);
         g.advanceToNextHole(); g.beginNextTurn();
         // Player 1 earned honors and keeps them when player 0 ties.
         finish(1,2); finish(2,3); finish(0,2);
@@ -28,6 +29,41 @@ void test_turns()
         finish(1,3); finish(2,2); finish(0,2);
         g.advanceToNextHole(); g.beginNextTurn();
         assert(g.m_currentPlayer==2 && g.m_players[2].hasSpawned);
+    }
+    {
+        prepare(g,base);
+        g.m_phase=Phase::Aiming;
+        g.m_options.holeCount=3;
+        g.m_course.holes[0].par=5;
+        auto& p=g.m_players[0];
+        p.strokes[0]=4;
+        p.strokes[3]=8; p.finishedHole[3]=true; // Outside the selected round.
+        assert(g.roundScore(0).completed==0 && g.roundScore(0).relative==0);
+        p.finishedHole[0]=true;
+        assert(g.roundScore(0).strokes==4 && g.roundScore(0).relative==-1);
+        p.strokes[1]=STROKE_CAP; p.finishedHole[1]=true;
+        g.m_course.holes[1].par=3;
+        assert(g.roundScore(0).relative==4 && g.roundScore(0).completed==2);
+        assert(g.roundScore(1).strokes==0);
+
+        g.onKeyDown(SDLK_TAB); g.onKeyDown(SDLK_TAB);
+        assert(g.m_scorecardOpen);
+        g.onKeyUp(SDLK_TAB);
+        assert(g.m_scorecardOpen);
+        g.onMouseClick(1600,835,1);
+        assert(!g.m_scorecardOpen);
+        g.onGamepadButton(SDL_GAMEPAD_BUTTON_NORTH,true);
+        assert(g.m_scorecardOpen);
+        *g.m_scorecardPressedAt-=500;
+        g.onGamepadButton(SDL_GAMEPAD_BUTTON_NORTH,false);
+        assert(!g.m_scorecardOpen && g.m_phase==Phase::Aiming);
+        g.m_phase=Phase::GameOver;
+        g.onKeyDown(SDLK_TAB);
+        g.onKeyDown(SDLK_RIGHT);
+        assert(!g.m_scorecardOpen && g.m_gameOverCursor==1);
+        g.onGamepadButton(SDL_GAMEPAD_BUTTON_DPAD_LEFT,true);
+        assert(g.m_gameOverCursor==0);
+        g.m_options={};
     }
     // Same third stroke and pickup, both before and after the ball settles.
     // Rotate through the roster and back to the starting player.
@@ -94,9 +130,9 @@ void test_turns()
             assert(near(getBodySpeedPx(*g.m_world,g.m_players[0].ballBody),750.f));
             assert(near(velocity.x,7.5f*g.m_aimArrowDirX) && near(velocity.y,7.5f*g.m_aimArrowDirY));
             if(i==0) assert(near(delta,0));
-            assert(std::abs(delta)<=15.001f);
-            left |= delta < -1.f;
-            right |= delta > 1.f;
+            assert(std::abs(delta)<=45.001f);
+            left |= delta < -30.f;
+            right |= delta > 30.f;
             g.onMissedThrow();
             assert(!g.canMarkMiss() && g.m_players[0].strokes[0]==1);
         }

@@ -152,5 +152,47 @@ void test_rendering(const std::string& output)
         assert(SDL_SaveBMP(atlas,(output+"/course-"+theme.id+".bmp").c_str()));
         SDL_DestroySurface(atlas);
     }
+    // Check a full roster, wrapped hole numbers, a live hole and a tied finish.
+    g.teardownCurrentHole();
+    g.m_course=course;
+    g.m_players.assign(MAX_PLAYERS,{});
+    g.m_currentHole=5;
+    g.buildCurrentHole();
+    g.beginNextTurn();
+    g.m_scorecardOpen=false;
+    for(size_t i=0;i<g.m_players.size();++i) {
+        auto& player=g.m_players[i];
+        player.ballColor=BALL_COLORS[i];
+        for(int h=0;h<9;++h) {
+            player.strokes[h]=1+(i+h)%5;
+            player.finishedHole[h]=h<5;
+        }
+    }
+    auto saveCard=[&](const std::string& name) {
+        renderQueueClearFrame(frame,30,30,30);
+        g.render();
+        assert(renderQueueDrawFlush(frame)==STATUS_OK);
+        auto* card=SDL_RenderReadPixels(getFrameRenderer(frame),nullptr);
+        assert(card);
+        assert(IMG_SavePNG(card,(output+"/"+name+".png").c_str()));
+        SDL_DestroySurface(card);
+    };
+    saveCard("sidebar");
+    g.teardownCurrentHole();
+    g.m_scorecardOpen=true;
+    saveCard("scorecard-live");
+    g.m_options.holeCount=6;
+    g.m_options.startHole=6;
+    saveCard("scorecard-wrap");
+    g.m_options.holeCount=9;
+    g.m_options.startHole=0;
+    g.m_currentHole=9;
+    g.m_phase=Phase::GameOver;
+    g.m_scorecardOpen=false;
+    for(auto& player:g.m_players) for(auto& done:player.finishedHole) done=true;
+    saveCard("scorecard-final");
+    g.m_players.resize(2);
+    g.m_options.holeCount=g.m_currentHole=3;
+    saveCard("scorecard-short");
     g.shutdown(); deleteFrame(frame); shutdownFrameModule();
 }

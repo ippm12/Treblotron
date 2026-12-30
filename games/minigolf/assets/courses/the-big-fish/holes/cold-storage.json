@@ -2,7 +2,7 @@
     "formatVersion": 1,
     "id": "cold-storage",
     "name": "The Ice Cannery",
-    "par": 4,
+    "par": 3,
     "bounds": {
         "topLeft": [ 75, 265 ],
         "bottomRight": [ 1335, 745 ]

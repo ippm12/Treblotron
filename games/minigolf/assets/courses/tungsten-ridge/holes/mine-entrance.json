@@ -2,7 +2,7 @@
     "formatVersion": 1,
     "id": "mine-entrance",
     "name": "The Abandoned Fork",
-    "par": 4,
+    "par": 3,
     "bounds": {
         "topLeft": [ 85, 205 ],
         "bottomRight": [ 1325, 805 ]

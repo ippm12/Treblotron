@@ -69,7 +69,8 @@ bool MiniGolfGame::finishTeamAttempt()
     Vec2 position=p.shotStart;
     if(p.holedOut[m_currentHole]) position=cupPosition();
     else if(b2Body_IsValid(p.ballBody)) getBodyPositionPx(*m_world,p.ballBody,position.x,position.y);
-    team.attempts.push_back({position,p.strokes[m_currentHole],p.holedOut[m_currentHole],activeMember()});
+    team.attempts.push_back({position,p.strokes[m_currentHole],p.holedOut[m_currentHole],activeMember(),p.praiseFinish});
+    p.praiseFinish=false;
     if(b2Body_IsValid(p.ballBody)) b2DestroyBody(p.ballBody);
     p.ballBody=b2_nullBodyId;
     p.pendingReturn=false; p.trail.clear();
@@ -97,6 +98,7 @@ void MiniGolfGame::chooseScramble(size_t choice)
     const auto selected=team.attempts[choice];
     auto& p=m_players[m_currentPlayer];
     p.strokes[m_currentHole]=selected.strokes;
+    p.praiseFinish=selected.praiseFinish;
     p.shotStart=selected.position;
     if(selected.holed) {
         p.holedOut[m_currentHole]=true; p.finishedHole[m_currentHole]=true;
@@ -111,7 +113,8 @@ void MiniGolfGame::chooseScramble(size_t choice)
 }
 void MiniGolfGame::onMouseClick(float x,float y,uint8_t button)
 {
-    if(button!=1 || m_phase!=Phase::ScrambleChoice || x<COURSE_VIEW_W+20 || x>1900) return;
+    if(button!=1 || handleScorecardClick(x,y)) return;
+    if(m_phase!=Phase::ScrambleChoice || x<COURSE_VIEW_W+20 || x>1900) return;
     const int choice=static_cast<int>((y-180)/72);
     if(y>=180 && choice>=0 && static_cast<size_t>(choice)<m_teams[m_currentPlayer].attempts.size())
         chooseScramble(static_cast<size_t>(choice));

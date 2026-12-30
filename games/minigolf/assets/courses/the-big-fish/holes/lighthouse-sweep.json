@@ -2,7 +2,7 @@
     "formatVersion": 2,
     "id": "lighthouse-sweep",
     "name": "Lighthouse Courtyard",
-    "par": 5,
+    "par": 3,
     "bounds": {
         "topLeft": [ 215, 155 ],
         "bottomRight": [ 1195, 855 ]

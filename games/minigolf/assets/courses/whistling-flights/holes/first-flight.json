@@ -2,7 +2,7 @@
     "formatVersion": 2,
     "id": "first-flight",
     "name": "The Exposed Spine",
-    "par": 4,
+    "par": 3,
     "bounds": {
         "topLeft": [ 105, 185 ],
         "bottomRight": [ 1305, 825 ]

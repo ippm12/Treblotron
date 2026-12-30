@@ -1,5 +1,6 @@
 #include "cricket.hpp"
 #include "dartfleet.hpp"
+#include "minigolf.hpp"
 #include "x01.hpp"
 #include "game_lib/game_manager.hpp"
 #include "frame/render_queue.hpp"
@@ -207,6 +208,31 @@ static void testMissControls()
     tickGameManager();
     assert(game->getBarInfo().playerName=="Two");
     assert(game->getBarInfo().throwsRemaining == 3 && game->canMarkMiss());
+    // Exercise scorecard press, repeat and release through the frame and manager.
+    MiniGolf::GameOptions options;
+    options.announcer=options.soundEffects=false;
+    auto golf=std::make_shared<MiniGolf::MiniGolfGame>(MiniGolf::CourseId::TestHole,options);
+    assert(loadGame(golf)==STATUS_OK);
+    key.key.key=SDLK_TAB;
+    assert(SDL_PushEvent(&key));
+    key.key.repeat=true;
+    assert(SDL_PushEvent(&key) && pollFrames());
+    assert(golf->m_scorecardOpen);
+    key.type=SDL_EVENT_KEY_UP;
+    key.key.repeat=false;
+    assert(SDL_PushEvent(&key) && pollFrames());
+    assert(!golf->m_scorecardPressedAt.has_value());
+    tickGameManager();
+    assert(SDL_RenderCoordinatesToWindow(renderer,1600,835,&click.button.x,&click.button.y));
+    assert(SDL_PushEvent(&click) && pollFrames());
+    assert(!golf->m_scorecardOpen);
+    pad.gbutton.button=SDL_GAMEPAD_BUTTON_NORTH;
+    assert(SDL_PushEvent(&pad) && pollFrames());
+    assert(golf->m_scorecardOpen);
+    *golf->m_scorecardPressedAt-=500;
+    pad.type=SDL_EVENT_GAMEPAD_BUTTON_UP;
+    assert(SDL_PushEvent(&pad) && pollFrames());
+    assert(!golf->m_scorecardOpen && golf->m_players[0].strokes[0]==0);
     shutdownGameManager();
     std::cout << "PASS mark miss: M, key repeat, controller X, click and collection\n";
 }

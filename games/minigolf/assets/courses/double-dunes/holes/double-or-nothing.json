@@ -2,7 +2,7 @@
     "formatVersion": 1,
     "id": "double-or-nothing",
     "name": "Double or Nothing",
-    "par": 5,
+    "par": 3,
     "bounds": {
         "topLeft": [ 165, 225 ],
         "bottomRight": [ 1245, 785 ]

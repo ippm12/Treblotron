@@ -2,7 +2,7 @@
     "formatVersion": 1,
     "id": "ore-cart-crossing",
     "name": "Ore Sorting Yard",
-    "par": 5,
+    "par": 3,
     "bounds": {
         "topLeft": [ 75, 225 ],
         "bottomRight": [ 1335, 785 ]

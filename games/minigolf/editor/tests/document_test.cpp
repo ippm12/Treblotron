@@ -37,7 +37,10 @@ int main(int argc,char** argv) {
     doc.edit([&]{doc.removeRail(0);});assert(doc.current().cupRail==-1 && doc.current().walls[0].rail==0 && doc.current().walls[1].rail==0);
     doc.add(Kind::Surface,{700,500},{100,100},SurfaceKind::Ice);doc.attach(doc.selection[0],0);assert(doc.rail(doc.selection[0])==-1);
     doc.save(path);Document reloaded;reloaded.load(path);assert(reloaded.current().walls[0].id==doc.current().walls[0].id);
-    doc.edit([&]{doc.current().par=4;});doc.undo();assert(!doc.dirty());
+    assert(doc.current().par==3);
+    doc.edit([&]{doc.current().par=5;});doc.undo();assert(!doc.dirty());
+    doc.redo();doc.save(path);reloaded.load(path);
+    assert(reloaded.current().par==5 && reloaded.course.holes[1].par==3);
     Document bundled;bundled.load(appAssetPath("assets/games/minigolf/courses/obstacle-sampler"));assert(bundled.saveDirectory==std::filesystem::path(appDataPath("courses"))/"obstacle-sampler");
     assert(initializeFrameModule()==STATUS_OK);FrameID frame;assert(createNewFrame("Editor tests",1440,900,frame)==STATUS_OK);
     {

@@ -2,7 +2,7 @@
     "formatVersion": 2,
     "id": "trailhead",
     "name": "The Split Summit",
-    "par": 4,
+    "par": 3,
     "bounds": {
         "topLeft": [ 255, 155 ],
         "bottomRight": [ 1155, 855 ]

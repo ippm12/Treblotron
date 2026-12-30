@@ -2,7 +2,7 @@
     "formatVersion": 1,
     "id": "stone-arcade",
     "name": "The Long Colonnade",
-    "par": 4,
+    "par": 3,
     "bounds": {
         "topLeft": [ 355, 155 ],
         "bottomRight": [ 1055, 855 ]

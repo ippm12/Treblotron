@@ -2,7 +2,7 @@
     "formatVersion": 2,
     "id": "the-last-cast",
     "name": "The Last Whirlpool",
-    "par": 5,
+    "par": 3,
     "bounds": {
         "topLeft": [ 175, 155 ],
         "bottomRight": [ 1235, 855 ]

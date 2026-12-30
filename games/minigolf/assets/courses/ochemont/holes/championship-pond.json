@@ -2,7 +2,7 @@
     "formatVersion": 1,
     "id": "championship-pond",
     "name": "The Island Green",
-    "par": 5,
+    "par": 3,
     "bounds": {
         "topLeft": [ 105, 185 ],
         "bottomRight": [ 1305, 825 ]

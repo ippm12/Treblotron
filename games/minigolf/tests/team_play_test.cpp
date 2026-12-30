@@ -65,12 +65,19 @@ void test_team_play()
         // Selecting a one-putt hole-out commits only that attempt's score.
         g.m_players[0].strokes[0]=4;
         g.holeOutPlayer(0); g.onBallSettled();
+        assert(g.roundScore(0).completed==0);
         assert(g.m_waitingForCollect);
         g.onDartsCollected();
         g.onDartsCollected(); g.onDartsCollected();
         assert(g.m_phase==Phase::ScrambleChoice);
         assert(g.m_teams[0].attempts[0].holed);
+        g.onKeyDown(SDLK_TAB); g.onKeyUp(SDLK_TAB);
         g.onMouseClick(COURSE_VIEW_W+50,195,1);
+        g.onKeyDown(SDLK_RETURN);
+        assert(g.m_phase==Phase::ScrambleChoice && g.m_scorecardOpen);
+        g.onKeyDown(SDLK_TAB); g.onKeyUp(SDLK_TAB);
+        g.onMouseClick(COURSE_VIEW_W+50,195,1);
+        assert(g.roundScore(0).completed==1 && g.roundScore(0).relative==1);
         assert(g.m_players[0].strokes[0]==4 && g.m_players[0].holedOut[0]);
         assert(!b2Body_IsValid(g.m_players[0].ballBody));
     }

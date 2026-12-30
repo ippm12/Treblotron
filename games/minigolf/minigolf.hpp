@@ -28,6 +28,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -89,6 +90,8 @@ struct PlayerState
     float             cupRejectTimer = 0.0f;
     float             cupEntrySpeed = -1.0f;
     Vec2              shotStart;
+    bool              praiseFinish = false;
+    bool              scoreCalled = false;
     bool              hasSpawned = false;
     bool              pendingReturn = false;
     float             returnDelay = 0;
@@ -105,13 +108,6 @@ struct PlayerState
     int               crushWallA = -1, crushWallB = -1;
     Vec2              hazardPosition;
     bool              waterSplash = false;
-
-    uint16_t totalStrokes() const
-    {
-        uint16_t sum = 0;
-        for(uint8_t s : strokes) sum += s;
-        return sum;
-    }
 };
 
 
@@ -120,6 +116,7 @@ struct ScrambleAttempt {
     uint8_t strokes=0;
     bool holed=false;
     uint8_t member=0;
+    bool praiseFinish=false;
 };
 struct TeamState {
     std::string name;
@@ -149,6 +146,7 @@ class MiniGolfGame : public Game
         uint8_t     getMaxPlayers() const override;
 
         void onKeyDown(uint32_t keycode) override;
+        void onKeyUp(uint32_t keycode) override;
         void onGamepadButton(uint8_t button, bool pressed) override;
         void onMissedThrow() override;
         bool canMarkMiss() const override;
@@ -172,7 +170,8 @@ class MiniGolfGame : public Game
         void processDart(const DartPosition& pos);
         void discardPendingDarts();
         void onBallSettled();
-        void commentOnPutt(const PlayerState& player);
+        void commentOnPutt(PlayerState& player);
+        void announceScore(PlayerState& player);
         void endCurrentTurn();
         void countRemainingMisses();
         void beginNextTurn();
@@ -192,7 +191,7 @@ class MiniGolfGame : public Game
         void updateObstacles(float dt);
         void renderObstacles(bool drawSurfaces=true,bool drawRails=true);
         void penalizeHazard(size_t player, Vec2 position, Hazard hazard);
-        void playContactSounds();
+        void handleContactHits();
         void playCupSound(const PlayerState& player, float distance, float speed, float cross);
         Vec2 obstaclePosition(Vec2 base, int rail) const;
         Vec2 cupPosition() const;
@@ -206,7 +205,16 @@ class MiniGolfGame : public Game
         void renderMishit();
         void renderHoleBanner();
         void renderScorecardPanel();
-        void renderGameOverScreen();
+        struct RoundScore {
+            int strokes = 0;
+            int relative = 0;
+            int completed = 0;
+        };
+        bool scorePosted(size_t player, size_t hole) const;
+        RoundScore roundScore(size_t player) const;
+        void renderScorecard();
+        void scorecardInput(bool pressed);
+        bool handleScorecardClick(float x, float y);
 
         // ── Members ────────────────────────────────────────────────────
         void configureTeams(uint8_t playerCount);
@@ -225,6 +233,7 @@ class MiniGolfGame : public Game
         std::unordered_map<std::string, double> m_nextImpact;
         std::unordered_map<std::string, bool> m_cupVariant;
         bool         m_puttPending = false;
+        bool         m_trickyPutt = false;
         float        m_puttTime = 0.0f;
 
         FontID       m_fontId      = INVALID_FONT_ID;
@@ -279,6 +288,8 @@ class MiniGolfGame : public Game
         float   m_aimArrowOriginY   = 0.0f;
 
         uint8_t m_gameOverCursor = 0;
+        bool m_scorecardOpen = false;
+        std::optional<uint64_t> m_scorecardPressedAt;
 };
 
 }  // namespace MiniGolf

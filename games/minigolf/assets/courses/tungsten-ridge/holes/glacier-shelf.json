@@ -2,7 +2,7 @@
     "formatVersion": 2,
     "id": "glacier-shelf",
     "name": "The Blue Crevasse",
-    "par": 4,
+    "par": 3,
     "bounds": {
         "topLeft": [ 95, 215 ],
         "bottomRight": [ 1315, 795 ]

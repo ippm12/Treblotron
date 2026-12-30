@@ -2,7 +2,7 @@
     "formatVersion": 2,
     "id": "deep-bunkers",
     "name": "Bunker Archipelago",
-    "par": 5,
+    "par": 3,
     "bounds": {
         "topLeft": [ 105, 185 ],
         "bottomRight": [ 1305, 825 ]

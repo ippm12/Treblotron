@@ -2,7 +2,7 @@
     "formatVersion": 2,
     "id": "the-grandstand",
     "name": "The Championship Amphitheatre",
-    "par": 5,
+    "par": 3,
     "bounds": {
         "topLeft": [ 155, 155 ],
         "bottomRight": [ 1255, 855 ]

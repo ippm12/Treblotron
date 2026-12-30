@@ -2,7 +2,7 @@
     "formatVersion": 1,
     "id": "buoy-run",
     "name": "Buoy Regatta",
-    "par": 4,
+    "par": 3,
     "bounds": {
         "topLeft": [ 335, 155 ],
         "bottomRight": [ 1075, 855 ]

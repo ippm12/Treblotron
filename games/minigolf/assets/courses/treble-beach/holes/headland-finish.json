@@ -2,7 +2,7 @@
     "formatVersion": 2,
     "id": "headland-finish",
     "name": "Headland Finish",
-    "par": 5,
+    "par": 3,
     "bounds": {
         "topLeft": [ 165, 225 ],
         "bottomRight": [ 1245, 785 ]

@@ -2,7 +2,7 @@
     "formatVersion": 2,
     "id": "frost-on-the-links",
     "name": "Frost Runnels",
-    "par": 4,
+    "par": 3,
     "bounds": {
         "topLeft": [ 85, 245 ],
         "bottomRight": [ 1325, 765 ]

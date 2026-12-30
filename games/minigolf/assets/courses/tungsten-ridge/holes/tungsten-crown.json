@@ -2,7 +2,7 @@
     "formatVersion": 2,
     "id": "tungsten-crown",
     "name": "The Tungsten Crown",
-    "par": 5,
+    "par": 3,
     "bounds": {
         "topLeft": [ 205, 155 ],
         "bottomRight": [ 1205, 855 ]

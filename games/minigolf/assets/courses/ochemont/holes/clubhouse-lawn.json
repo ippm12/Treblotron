@@ -2,7 +2,7 @@
     "formatVersion": 1,
     "id": "clubhouse-lawn",
     "name": "The Clubhouse Courtyard",
-    "par": 4,
+    "par": 3,
     "bounds": {
         "topLeft": [ 180, 165 ],
         "bottomRight": [ 1230, 845 ]

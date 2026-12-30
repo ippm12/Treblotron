@@ -63,6 +63,7 @@ void test_course_io() {
     for(const auto& theme:COURSE_THEMES) {
         if(std::string(theme.id)=="classic") continue;
         const auto starter=loadCourse(bundledRoot/theme.id);
+        for(const auto& hole:starter.holes) assert(hole.par==3);
         assert(starter.theme==theme.id && starter.name==theme.name);
         assert(std::any_of(catalog.begin(),catalog.end(),[&](const auto& entry){return entry.name==starter.name;}));
         saveCourse(starter,output/"starter-roundtrip"/theme.id);

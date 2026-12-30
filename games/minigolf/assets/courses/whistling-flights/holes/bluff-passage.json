@@ -2,7 +2,7 @@
     "formatVersion": 2,
     "id": "bluff-passage",
     "name": "The Horseshoe Bluff",
-    "par": 5,
+    "par": 3,
     "bounds": {
         "topLeft": [ 105, 185 ],
         "bottomRight": [ 1305, 825 ]

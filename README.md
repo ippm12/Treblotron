@@ -73,12 +73,22 @@ plus points-per-round for each player.
 <img src="docs/images/game-minigolf.png" alt="Mini Golf: four players on Sandstone Bend, a desert course with sand traps, walls, numbered aiming guides and a ball trail beside the scoreboard" width="100%">
 
 Each dart sets a putt's direction and power. Beyond the outer double wire,
-the ball travels at full power with a random deviation of up to 15° either
+the ball travels at full power with a random deviation of up to 45° either
 side of the dart's direction. Play 3, 6 or
 9 holes across themed courses with sand, ice, water, bumpers, timed lasers,
 portals and moving obstacles. Play individually or in teams with alternate shot
 or scramble, and create or edit courses with the
 [course editor](games/minigolf/docs/COURSE_EDITOR.md).
+
+The sidebar shows each player or team's score against par on finished holes
+(**E** for even), with the current hole's strokes underneath. Tap **Tab** or
+controller **Y** to toggle the scorecard, hold either to peek, or click
+**Scorecard**. A new putt returns you to the course. The final scorecard
+highlights everyone tied for first.
+
+Circles mark birdies and squares mark bogeys. Double outlines mean two or
+more strokes under or over par. Par has no outline. An asterisk marks an
+unfinished score, which stays out of the totals until the hole is complete.
 
 Dartfleet, Cricket and Mini Golf have team modes, so an evening with six people
 does not turn into six separate scores. X01 is per player.
@@ -97,11 +107,14 @@ is scored. After pickup, the next player hears “You require …” if they can
 finish in three darts under the selected out rule. Busts and winning darts
 get their own calls.
 
-Mini Golf's **Kiwi Caddie** calls honors and reacts to long rolls, close
-misses and good putts. Both voices are AI-generated with OpenAI Sound and
+Mini Golf's **Kiwi Caddie** calls honors and announces each finished hole's
+score relative to par. A long putt, bank shot, bumper or portal finish earns
+“Nice shot!” before the score. A one-stroke finish always gets “Hole in one!”
+All bundled holes are par 3. Both voices are AI-generated with OpenAI Sound and
 play offline. Select **Announcer → Off** in either game's setup to mute it.
 
-Mini Golf has a separate **Sound effects** setting, on by default. The cup
+Mini Golf has a separate **Sound effects** setting, on by default. The putter
+tap gets louder with shot power. The cup
 sound varies with the ball's approach (straight in, lip-in or slow drop).
 Impacts and hazards have distinct cues, and entering rough, sand or ice
 plays a single sound. Faster entries into rough use a heavier grass swish.

@@ -2,7 +2,7 @@
     "formatVersion": 2,
     "id": "cliff-walk",
     "name": "Cliff Walk",
-    "par": 4,
+    "par": 3,
     "bounds": {
         "topLeft": [ 165, 225 ],
         "bottomRight": [ 1245, 785 ]

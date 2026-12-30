@@ -2,7 +2,7 @@
     "formatVersion": 1,
     "id": "cove-route",
     "name": "Cove Route",
-    "par": 4,
+    "par": 3,
     "bounds": {
         "topLeft": [ 165, 225 ],
         "bottomRight": [ 1245, 785 ]

@@ -2,7 +2,7 @@
     "formatVersion": 1,
     "id": "pine-switchback",
     "name": "Pine Needle Switchbacks",
-    "par": 5,
+    "par": 3,
     "bounds": {
         "topLeft": [ 315, 155 ],
         "bottomRight": [ 1095, 855 ]

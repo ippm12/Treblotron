@@ -210,7 +210,8 @@ Status GameManager::initialize()
             m_missHeld = pressed;
             if(repeated) return;
         }
-        if(!pressed || !m_currentGame) return;
+        if(!m_currentGame) return;
+        if(!pressed) { m_currentGame->onKeyUp(keycode); return; }
 
         if(m_settingsOpen)
         {
@@ -244,7 +245,8 @@ Status GameManager::initialize()
     });
 
     registerFrameGamepadButtonHandler(m_frameId, [this, settingsShortcut](FrameID, uint8_t button, bool pressed) {
-        if(!pressed || !m_currentGame) return;
+        if(!m_currentGame) return;
+        if(!pressed) { m_currentGame->onGamepadButton(button, false); return; }
 
         if(m_settingsOpen)
         {

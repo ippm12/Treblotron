@@ -2,7 +2,7 @@
     "formatVersion": 2,
     "id": "harbor-mouth",
     "name": "Through the Fish",
-    "par": 4,
+    "par": 3,
     "bounds": {
         "topLeft": [ 75, 245 ],
         "bottomRight": [ 1335, 765 ]

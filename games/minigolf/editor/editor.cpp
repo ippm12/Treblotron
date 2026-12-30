@@ -566,7 +566,9 @@ void Editor::inspector(){
         });
         stringField("hole-name","Hole name",h.name,[this](const auto& s){doc.current().name=s;
         });
-        input("Par",float(h.par),[this](float n){if(n!=std::floor(n))throw std::runtime_error("Par must be an integer");
+        input("Hole par",float(h.par),[this](float n){
+            if(n!=std::floor(n) || n<1 || n>STROKE_CAP)
+                throw std::runtime_error("Par must be a whole number from 1 to "+std::to_string(STROKE_CAP));
             doc.current().par=int(n);
         });
         prop("Left edge",[](auto& a)->float&{return a.areaTopLeft.x;
@@ -601,6 +603,7 @@ void Editor::inspector(){
         btn("Clear this hole",[this]{doc.edit([&]{auto blank=blankCourse().holes[0];
                 blank.id=doc.current().id;
                 blank.name=doc.current().name;
+                blank.par=doc.current().par;
                 doc.current()=blank;
             });
             fit();
@@ -898,6 +901,7 @@ void Editor::paint(){
         preview.seek(preview.time()+0.5f);
     },false,!testing);
     text(448,bottom+5,numeric(preview.time())+" s",muted);
+    text(536,bottom+5,"Hole "+std::to_string(doc.hole+1)+"  /  Par "+std::to_string(doc.current().par),accent);
     const float hw=std::min(74.0f,float(w-520)/9);
     for(size_t i=0;
     i<9;

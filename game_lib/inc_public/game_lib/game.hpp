@@ -86,9 +86,10 @@ class Game
         /**
          * Input callbacks — called by the GameManager when input events occur.
          * Override in subclasses to handle keyboard, gamepad, and text input.
-         * These are NOT called when the game is paused by the GameManager.
+         * Presses are suppressed while paused. Releases still clear held inputs.
          */
         virtual void onKeyDown(uint32_t keycode) { (void)keycode; }
+        virtual void onKeyUp(uint32_t keycode) { (void)keycode; }
         virtual void onGamepadButton(uint8_t button, bool pressed) { (void)button; (void)pressed; }
         virtual void onTextInput(const char* text) { (void)text; }
 

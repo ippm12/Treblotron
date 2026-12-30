@@ -2,7 +2,7 @@
     "formatVersion": 2,
     "id": "signal-gate",
     "name": "Storm Signal Station",
-    "par": 5,
+    "par": 3,
     "bounds": {
         "topLeft": [ 335, 155 ],
         "bottomRight": [ 1075, 855 ]

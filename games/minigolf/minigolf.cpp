@@ -100,6 +100,22 @@ constexpr float BALL_ROLL_DECEL_PXPS2 = 185.0f;
 constexpr float STROKE_MIN_SPEED_PXPS  = 125.0f;
 constexpr float STROKE_MAX_SPEED_PXPS  = 750.0f;
 constexpr float STROKE_POWER_CURVE     = 1.15f;
+constexpr float OUTSIDE_DOUBLE_CONE_DEG = 90.f;
+
+const char* scoreClip(int strokes, int par)
+{
+    if(strokes == 1) return "hole-in-one";
+    switch(strokes - par)
+    {
+        case -2: return "eagle";
+        case -1: return "birdie";
+        case  0: return "par";
+        case  1: return "bogey";
+        case  2: return "double-bogey";
+        case  3: return "triple-bogey";
+        default: return strokes < par ? "albatross" : "yikes";
+    }
+}
 
 // Shared by actual strokes and the distance reference in the aim compass.
 float strokeSpeed(float normalizedRadius)
@@ -263,6 +279,8 @@ Status MiniGolfGame::init(FrameID frameId)
     }
 
     m_currentHole           = 0;
+    m_scorecardOpen         = false;
+    m_scorecardPressedAt.reset();
     m_phase                 = Phase::HoleIntro;
     m_phaseTimer            = 0.0f;
     m_settleTimer           = 0.0f;
@@ -313,7 +331,8 @@ GameBarInfo MiniGolfGame::getBarInfo() const
        && !m_waitingForCollect)
     {
         std::string status = "Hole " + std::to_string((m_options.startHole+m_currentHole)%9+1)
-                           + " (" + std::to_string(m_currentHole+1)+"/"+std::to_string(m_options.holeCount)+")";
+                           + " (" + std::to_string(m_currentHole+1)+"/"+std::to_string(m_options.holeCount)+")"
+                           + "  Par " + std::to_string(m_course.holes[m_currentHole].par);
         if(m_phase==Phase::BallInMotion && m_collectedThisTurn)
         {
             const auto& p=m_players[m_currentPlayer];
@@ -412,6 +431,8 @@ void MiniGolfGame::buildCurrentHole()
         m_players[i].ballUserData.payload=reinterpret_cast<void*>(static_cast<uintptr_t>(i));
         m_players[i].finishedHole[m_currentHole] = false;
         m_players[i].holedOut[m_currentHole]     = false;
+        m_players[i].scoreCalled                 = false;
+        m_players[i].praiseFinish                = false;
         m_players[i].roll                        = {};
         m_players[i].shotStart                   = {spawnX,spawnY};
         m_players[i].hazardTimer                 = 0;
@@ -533,7 +554,7 @@ void MiniGolfGame::spawnBall(size_t player,Vec2 position)
     }
     p.ballBody=createDynamicCircle(*m_world,position.x,position.y,
         BALL_RADIUS_PX,&p.ballUserData,{1.0f,0.3f,0.4f},0.0f);
-    if(m_effects.ready()) b2Body_EnableHitEvents(p.ballBody,true);
+    if(m_effects.ready() || m_caddie.ready()) b2Body_EnableHitEvents(p.ballBody,true);
     p.surface=surfaceResponse(m_course.holes[m_currentHole],position,m_courseTime).kind;
     p.cupEntrySpeed=-1;
     if(!m_options.ballCollisions) {
@@ -641,7 +662,7 @@ void MiniGolfGame::stepCoursePhysics(float deltaTime)
             moveObstacles(dt);
             m_world->step(dt);
             m_courseTime += dt;
-            if(m_effects.ready()) playContactSounds();
+            if(m_effects.ready() || m_caddie.ready()) handleContactHits();
             for(size_t i=0; i<m_players.size(); ++i)
             {
                 auto& p = m_players[i];
@@ -831,10 +852,10 @@ void MiniGolfGame::processDart(const DartPosition& pos)
     // angle=90 → +Y (down). If gameplay testing reveals the ball flies
     // 180° opposite where the player aimed, flip sign here, not in
     // course coordinates.
-    // A retained dart beyond double gives a full-power shot in a 30° cone.
+    // A retained dart beyond double gives a full-power shot in a 90° cone.
     // Sample once so the arrow and the actual impulse agree.
     const bool outsideDouble = pos.normalizedRadius > DartBoardGeometry::RADIUS_DOUBLE_OUTER;
-    const float spread = outsideDouble ? 30.f * (SDL_randf() - .5f) : 0.f;
+    const float spread = outsideDouble ? OUTSIDE_DOUBLE_CONE_DEG * (SDL_randf() - .5f) : 0.f;
     const float angleRad = (pos.angle + spread) * (3.14159265358979f / 180.0f);
     const float r        = std::clamp(pos.normalizedRadius, 0.0f, 1.0f);
     const float speedPx = strokeSpeed(r);
@@ -846,6 +867,8 @@ void MiniGolfGame::processDart(const DartPosition& pos)
     p.hazardImmunity=0;
     p.respawnProtected=false;
     applyImpulsePxPerSec(*m_world, p.ballBody, vx, vy);
+    m_scorecardOpen = false;
+    m_effects.playEffect("putt", 0.45f + 0.55f * r);
 
     // Aim arrow records origin so it renders in world space even as the
     // ball moves. Length scales with power so the user sees how hard
@@ -872,6 +895,7 @@ void MiniGolfGame::processDart(const DartPosition& pos)
     if(m_throwsRemainingInTurn > 0) m_throwsRemainingInTurn--;
     m_phase         = Phase::BallInMotion;
     m_puttPending   = true;
+    m_trickyPutt    = false;
     m_puttTime      = 0.0f;
     m_settleTimer   = 0.0f;
     m_lastShotHoled = false;
@@ -943,6 +967,7 @@ void MiniGolfGame::holeOutPlayer(uint8_t playerIdx)
     {
         m_lastShotHoled = true;
     }
+    else announceScore(p); // Another player's shot knocked this ball in.
 }
 
 
@@ -1114,7 +1139,7 @@ void MiniGolfGame::updateBallMotion(float deltaTime)
 }
 
 
-void MiniGolfGame::commentOnPutt(const PlayerState& player)
+void MiniGolfGame::commentOnPutt(PlayerState& player)
 {
     // Moving obstacles can set a ball rolling even without a dart.
     if(!m_puttPending) return;
@@ -1124,7 +1149,7 @@ void MiniGolfGame::commentOnPutt(const PlayerState& player)
     const float rim = m_course.holes[m_currentHole].cupRadius + BALL_RADIUS_PX;
     if(player.holedOut[m_currentHole])
     {
-        m_caddie.play(start >= 6 * rim ? "what-a-putt" : "nice-shot");
+        player.praiseFinish = start >= 6 * rim || m_trickyPutt;
         return;
     }
     if(!b2Body_IsValid(player.ballBody) || player.strokes[m_currentHole] >= STROKE_CAP) return;
@@ -1133,6 +1158,17 @@ void MiniGolfGame::commentOnPutt(const PlayerState& player)
     const float left = std::hypot(x - cup.x, y - cup.y);
     if(left <= 2 * rim && start > left + BALL_RADIUS_PX) m_caddie.play("so-close");
     else if(start >= 8 * rim && left < start / 3) m_caddie.play("nice-shot");
+}
+
+void MiniGolfGame::announceScore(PlayerState& player)
+{
+    if(player.scoreCalled || !player.finishedHole[m_currentHole]) return;
+    player.scoreCalled = true;
+    const auto score = scoreClip(player.strokes[m_currentHole], m_course.holes[m_currentHole].par);
+    if(player.praiseFinish && m_caddie.has("nice-shot"))
+        m_caddie.playSequence({"nice-shot", score});
+    else
+        m_caddie.play(score);
 }
 
 void MiniGolfGame::onBallSettled()
@@ -1183,6 +1219,7 @@ void MiniGolfGame::onPauseAction(size_t index)
     if(index!=0 || getPauseActions().empty()) return;
     auto& p=m_players[m_currentPlayer];
     p.strokes[m_currentHole]=STROKE_CAP;
+    p.praiseFinish=false;
     holeOutPlayer(m_currentPlayer);
     p.pendingReturn=false; p.returnDelay=0; p.safeReturnRequired=false;
     p.hazardTimer=0; p.crushTimer=0; p.crushWallA=p.crushWallB=-1; p.destructionTimer=0; p.trail.clear();
@@ -1248,10 +1285,13 @@ void MiniGolfGame::endCurrentTurn()
     discardPendingDarts();
     m_throwsRemainingInTurn = 0;
     // This path runs again on pickup. A scramble score counts on selection.
-    const auto& player=m_players[m_currentPlayer];
-    if(!m_waitingForCollect && player.strokes[m_currentHole]>=STROKE_CAP &&
-       !player.holedOut[m_currentHole] && (m_options.teams!=TeamMode::Scramble || m_committingScramble))
-        m_effects.playEffect("limit");
+    auto& player=m_players[m_currentPlayer];
+    if(!m_waitingForCollect && (m_options.teams!=TeamMode::Scramble || m_committingScramble))
+    {
+        if(player.strokes[m_currentHole]>=STROKE_CAP && !player.holedOut[m_currentHole])
+            m_effects.playEffect("limit");
+        announceScore(player);
+    }
     m_waitingForCollect = !m_collectedThisTurn;
     if(m_waitingForCollect) return;
     if(!m_committingScramble && finishTeamAttempt()) return;
@@ -1368,6 +1408,8 @@ void MiniGolfGame::advanceToNextHole()
 
 void MiniGolfGame::onKeyDown(uint32_t keycode)
 {
+    if(keycode==SDLK_TAB) { scorecardInput(true); return; }
+    if(m_phase!=Phase::GameOver && m_scorecardOpen) return;
     if(m_phase==Phase::ScrambleChoice) {
         const auto n=m_teams[m_currentPlayer].attempts.size();
         if(keycode==SDLK_UP || keycode==SDLK_LEFT) m_scrambleChoice=(m_scrambleChoice+n-1)%n;
@@ -1377,6 +1419,7 @@ void MiniGolfGame::onKeyDown(uint32_t keycode)
     }
     if(m_phase == Phase::GameOver)
     {
+        if(keycode==SDLK_LEFT || keycode==SDLK_RIGHT) keycode=SDLK_DOWN;
         const GameOverAction action = handleGameOverKey(keycode, m_gameOverCursor);
         if(action == GameOverAction::Restart)       restartCurrentGame();
         else if(action == GameOverAction::MainMenu) loadGame(std::make_shared<MainMenu>());
@@ -1385,10 +1428,16 @@ void MiniGolfGame::onKeyDown(uint32_t keycode)
     (void)keycode;
 }
 
+void MiniGolfGame::onKeyUp(uint32_t keycode)
+{
+    if(keycode==SDLK_TAB) scorecardInput(false);
+}
 
 void MiniGolfGame::onGamepadButton(uint8_t button, bool pressed)
 {
+    if(button==SDL_GAMEPAD_BUTTON_NORTH) { scorecardInput(pressed); return; }
     if(!pressed) return;
+    if(m_phase!=Phase::GameOver && m_scorecardOpen) return;
     if(m_phase==Phase::ScrambleChoice) {
         if(button==SDL_GAMEPAD_BUTTON_DPAD_UP) onKeyDown(SDLK_UP);
         else if(button==SDL_GAMEPAD_BUTTON_DPAD_DOWN) onKeyDown(SDLK_DOWN);
@@ -1397,6 +1446,8 @@ void MiniGolfGame::onGamepadButton(uint8_t button, bool pressed)
     }
     if(m_phase == Phase::GameOver)
     {
+        if(button==SDL_GAMEPAD_BUTTON_DPAD_LEFT || button==SDL_GAMEPAD_BUTTON_DPAD_RIGHT)
+            button=SDL_GAMEPAD_BUTTON_DPAD_DOWN;
         const GameOverAction action = handleGameOverGamepad(button, m_gameOverCursor);
         if(action == GameOverAction::Restart)       restartCurrentGame();
         else if(action == GameOverAction::MainMenu) loadGame(std::make_shared<MainMenu>());
@@ -1440,10 +1491,9 @@ void MiniGolfGame::onMissedThrow()
 
 void MiniGolfGame::render()
 {
-    if(m_phase == Phase::GameOver)
+    if(m_phase == Phase::GameOver || m_scorecardOpen)
     {
-        renderGameOverScreen();
-        renderScorecardPanel();
+        renderScorecard();
         return;
     }
 
@@ -1873,7 +1923,8 @@ void MiniGolfGame::renderHoleBanner()
     if(m_phase == Phase::HoleIntro)
     {
         text = "Hole " + std::to_string((m_options.startHole+m_currentHole)%9+1)
-             + " ("+std::to_string(m_currentHole+1)+" / "+std::to_string(m_options.holeCount)+")";
+             + " ("+std::to_string(m_currentHole+1)+" / "+std::to_string(m_options.holeCount)+")"
+             + "   Par " + std::to_string(m_course.holes[m_currentHole].par);
     }
     else if(m_phase == Phase::HoleTransition)
     {
@@ -1908,50 +1959,6 @@ void MiniGolfGame::renderHoleBanner()
     txt->m_y        = 430.0f;
     txt->m_z        = Z_BANNER + 1;
     renderQueueAdd(fid, txt);
-}
-
-
-void MiniGolfGame::renderScorecardPanel()
-{
-    std::vector<ScoreboardEntry> entries;
-    entries.reserve(m_players.size());
-    for(uint8_t i = 0; i < m_players.size(); ++i)
-    {
-        const PlayerState& p = m_players[i];
-        ScoreboardEntry e;
-        e.name=competitorName(i);
-        e.value      = std::to_string(p.totalStrokes());
-        e.valueColor = p.ballColor;
-        // Detail: strokes on the current hole. advanceToNextHole() leaves
-        // m_currentHole == m_options.holeCount once the round is over, so the
-        // per-hole line is only valid while a hole is actually in play.
-        if(m_currentHole < m_options.holeCount)
-        {
-            const uint8_t s = p.strokes[m_currentHole];
-            e.detailText = "Hole " + std::to_string((m_options.startHole+m_currentHole)%9+1)
-                         + ": " + std::to_string(s);
-        }
-        entries.push_back(e);
-    }
-
-    renderScoreboardPanel(getFrameId(), m_fontId, entries, m_currentPlayer);
-}
-
-
-void MiniGolfGame::renderGameOverScreen()
-{
-    // Find the lowest-stroke player as the "winner".
-    uint8_t winner = 0;
-    uint16_t bestScore = 0xFFFF;
-    for(uint8_t i = 0; i < m_players.size(); ++i)
-    {
-        uint16_t s = m_players[i].totalStrokes();
-        if(s < bestScore) { bestScore = s; winner = i; }
-    }
-    std::string name=competitorName(winner);
-
-    renderGameOverOverlay(getFrameId(), m_largeFontId, m_fontId,
-                          name, m_gameOverCursor);
 }
 
 }  // namespace MiniGolf

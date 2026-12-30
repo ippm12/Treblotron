@@ -2,7 +2,7 @@
     "formatVersion": 2,
     "id": "pot-bunkers",
     "name": "The Marram Labyrinth",
-    "par": 4,
+    "par": 3,
     "bounds": {
         "topLeft": [ 105, 185 ],
         "bottomRight": [ 1305, 825 ]

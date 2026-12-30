@@ -27,6 +27,9 @@ The `TREBLOTRON_BUILD_COURSE_EDITOR` CMake option defaults to ON for app builds.
 
 - **New** creates a valid nine-hole course with empty layouts. Name the course and
   current hole in the property panel with nothing selected (Escape clears selection).
+- **Hole par** sets the score target for the current hole. New holes start at
+  par 3. Choose a whole number from 1 to 8. The value appears beside the preview
+  timer and controls the caddie's score announcements in the game.
 - **Open** chooses a `course.json` manifest through the native file dialog.
 - **Save** on a bundled course writes a complete local copy under the game's
   writable `courses/<folder>/` directory. In this build that is `build/bin/courses/`.
