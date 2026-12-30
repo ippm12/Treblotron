@@ -28,7 +28,9 @@ static struct MiniGolfRegistrar
             {"Ball collisions",{{"On"},{"Off"}},0},
             {"Holes",{{"3"},{"6"},{"9"}},2},
             {"Hole range",{{"1-9"}},0},
-            {"Teams",{{"Individual"},{"Alternate shot"},{"Scramble"}},0}
+            {"Teams",{{"Individual"},{"Alternate shot"},{"Scramble"}},0},
+            {"Announcer",{{"Kiwi Caddie"},{"Off"}},0},
+            {"Sound effects",{{"On"},{"Off"}},0}
         };
         desc.updateSettings=[](std::vector<GameSetting>& settings,std::vector<size_t>& choices) {
             settings[0].options.clear();
@@ -50,6 +52,8 @@ static struct MiniGolfRegistrar
             options.holeCount=choices.size()>2 && choices[2]<3 ? static_cast<uint8_t>((choices[2]+1)*3) : 9;
             options.startHole=options.holeCount<9 && choices.size()>3 && choices[3]<3 ? static_cast<uint8_t>(choices[3]*3):0;
             options.teams=choices.size()>4 && choices[4]<3 ? static_cast<MiniGolf::TeamMode>(choices[4]):MiniGolf::TeamMode::Individual;
+            options.announcer=choices.size()<6 || choices[5]!=1;
+            options.soundEffects=choices.size()<7 || choices[6]!=1;
             try {
                 const auto courses=MiniGolf::availableCourses();
                 const auto selected=choices.empty() ? 0 : choices[0];

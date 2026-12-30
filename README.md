@@ -90,6 +90,23 @@ For two pairs, the order is **A1 → B1 → A2 → B2**. A pickup before any
 dart or marked miss leaves the current player up. If all three darts
 bounce out, mark the misses before signaling collection.
 
+### Announcers and sound effects
+
+X01's **Classic Caller** announces the visit total as soon as the final dart
+is scored. After pickup, the next player hears “You require …” if they can
+finish in three darts under the selected out rule. Busts and winning darts
+get their own calls.
+
+Mini Golf's **Kiwi Caddie** calls honors and reacts to long rolls, close
+misses and good putts. Both voices are AI-generated with OpenAI Sound and
+play offline. Select **Announcer → Off** in either game's setup to mute it.
+
+Mini Golf has a separate **Sound effects** setting, on by default. The cup
+sound varies with the ball's approach (straight in, lip-in or slow drop).
+Impacts and hazards have distinct cues, and entering rough, sand or ice
+plays a single sound. Faster entries into rough use a heavier grass swish.
+An eighth stroke that misses the cup ends with a descending tone.
+
 ### Bounce-outs and complete misses
 
 Press **M**, controller **X** (west), or click **mark miss** once for a throw

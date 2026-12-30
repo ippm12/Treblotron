@@ -241,11 +241,14 @@ Status MiniGolfGame::init(FrameID frameId)
     if(m_options.holeCount!=3 && m_options.holeCount!=6 && m_options.holeCount!=9) m_options.holeCount=9;
     m_options.startHole=m_options.holeCount==9 ? 0 : (m_options.startHole/3%3)*3;
     m_course = selectedCourse(m_courseId,m_options);
+    if(m_options.announcer) m_caddie.load("assets/games/minigolf/audio/kiwi-caddie");
+    if(m_options.soundEffects) m_effects.load("assets/games/minigolf/audio/effects", 8);
 
     m_world = std::make_unique<PhysicsWorld>();
     m_world->setPixelsPerMeter(WORLD_PIXELS_PER_METER);
     // Must follow setPixelsPerMeter — the threshold is given in pixels.
     m_world->setRestitutionThresholdPx(WALL_BOUNCE_MIN_SPEED_PXPS);
+    b2World_SetHitEventThreshold(m_world->id(),m_world->pixelsToMeters(WALL_BOUNCE_MIN_SPEED_PXPS));
 
     m_camera.setViewport(COURSE_VIEW_X, COURSE_VIEW_Y, COURSE_VIEW_W, COURSE_VIEW_H);
 
@@ -281,6 +284,8 @@ Status MiniGolfGame::init(FrameID frameId)
 
 void MiniGolfGame::shutdown()
 {
+    m_caddie.close();
+    m_effects.close();
     teardownCurrentHole();
     m_world.reset();
 
@@ -346,6 +351,7 @@ void MiniGolfGame::buildCurrentHole()
     const CourseHole& h = m_course.holes[m_currentHole];
 
     m_courseTime = 0;
+    m_nextImpact.clear();
 
     // ---- Camera bounds ----
     m_camera.setWorldBounds(h.areaTopLeft.x, h.areaTopLeft.y,
@@ -527,6 +533,9 @@ void MiniGolfGame::spawnBall(size_t player,Vec2 position)
     }
     p.ballBody=createDynamicCircle(*m_world,position.x,position.y,
         BALL_RADIUS_PX,&p.ballUserData,{1.0f,0.3f,0.4f},0.0f);
+    if(m_effects.ready()) b2Body_EnableHitEvents(p.ballBody,true);
+    p.surface=surfaceResponse(m_course.holes[m_currentHole],position,m_courseTime).kind;
+    p.cupEntrySpeed=-1;
     if(!m_options.ballCollisions) {
         b2ShapeId shapes[1];
         if(b2Body_GetShapes(p.ballBody,shapes,1)>0) {
@@ -632,6 +641,7 @@ void MiniGolfGame::stepCoursePhysics(float deltaTime)
             moveObstacles(dt);
             m_world->step(dt);
             m_courseTime += dt;
+            if(m_effects.ready()) playContactSounds();
             for(size_t i=0; i<m_players.size(); ++i)
             {
                 auto& p = m_players[i];
@@ -639,6 +649,19 @@ void MiniGolfGame::stepCoursePhysics(float deltaTime)
                 float x=0, y=0;
                 getBodyPositionPx(*m_world, p.ballBody, x, y);
                 const auto surface = surfaceResponse(m_course.holes[m_currentHole], {x,y}, m_courseTime);
+                if(surface.kind!=p.surface)
+                {
+                    p.surface=surface.kind;
+                    const float speed=getBodySpeedPx(*m_world,p.ballBody);
+                    if(speed>SETTLE_SPEED_PXPS && p.hazardTimer<=0)
+                    {
+                        if(p.surface==SurfaceKind::Rough)
+                            m_effects.playEffect(speed>=350.0f ? "rough-thick" : "rough");
+                        else if(p.surface==SurfaceKind::Sand) m_effects.playEffect("sand");
+                        else if(p.surface==SurfaceKind::Ice) m_effects.playEffect("ice");
+                        // Water sounds only when a penalty is actually applied.
+                    }
+                }
                 p.roll.update((x-before[i].x)/dt, (y-before[i].y)/dt, BALL_RADIUS_PX, dt, surface.grip);
             }
             applyRollingFriction(dt);
@@ -848,6 +871,8 @@ void MiniGolfGame::processDart(const DartPosition& pos)
     p.strokes[m_currentHole] = static_cast<uint8_t>(p.strokes[m_currentHole] + 1);
     if(m_throwsRemainingInTurn > 0) m_throwsRemainingInTurn--;
     m_phase         = Phase::BallInMotion;
+    m_puttPending   = true;
+    m_puttTime      = 0.0f;
     m_settleTimer   = 0.0f;
     m_lastShotHoled = false;
 }
@@ -921,6 +946,18 @@ void MiniGolfGame::holeOutPlayer(uint8_t playerIdx)
 }
 
 
+void MiniGolfGame::playCupSound(const PlayerState& player, float distance, float speed, float cross)
+{
+    // A mostly tangential approach at capture means the ball curled in.
+    // Slow putts can accelerate in the bowl, so use their speed at the rim.
+    const bool glancing=distance>0.5f && std::abs(cross)>0.65f*distance*speed;
+    const std::string kind=player.cupBounced || glancing ? "lip" :
+                           player.cupEntrySpeed<110.0f ? "slow" : "direct";
+    auto& second=m_cupVariant[kind];
+    m_effects.playEffect(kind+(second ? "-b" : "-a"));
+    second=!second;
+}
+
 void MiniGolfGame::updateCupInteraction(float deltaTime)
 {
     if(!m_world) return;
@@ -956,6 +993,7 @@ void MiniGolfGame::updateCupInteraction(float deltaTime)
         {
             p.cupBounced     = false;
             p.cupRejectTimer = 0.0f;
+            p.cupEntrySpeed  = -1.0f;
             continue;
         }
 
@@ -974,6 +1012,7 @@ void MiniGolfGame::updateCupInteraction(float deltaTime)
         getBodyVelocityPx(*m_world,p.ballBody,vx,vy);
         vx-=cupVelocity.x; vy-=cupVelocity.y;
         const float speed=std::hypot(vx,vy);
+        if(p.cupEntrySpeed<0) p.cupEntrySpeed=speed;
 
         // ---- 1) Does it drop? -------------------------------------------
         const float speedFrac  = std::clamp(speed / CUP_CAPTURE_MAX_SPEED_PXPS,
@@ -982,6 +1021,7 @@ void MiniGolfGame::updateCupInteraction(float deltaTime)
                                * (1.0f - CUP_CAPTURE_RADIUS_FALLOFF * speedFrac);
         if(speed <= CUP_CAPTURE_MAX_SPEED_PXPS && d <= dropRadius)
         {
+            playCupSound(p,d,speed,dx*vy-dy*vx);
             holeOutPlayer(i);
             continue;
         }
@@ -1062,10 +1102,38 @@ void MiniGolfGame::updateBallMotion(float deltaTime)
     }
     else
     {
+        // Only call unusually long rolls, once per stroke.
+        constexpr float longRoll = 3.0f;
+        if(m_puttPending && m_puttTime < longRoll)
+        {
+            m_puttTime += deltaTime;
+            if(m_puttTime >= longRoll) m_caddie.play("rolling");
+        }
         m_settleTimer = 0.0f;
     }
 }
 
+
+void MiniGolfGame::commentOnPutt(const PlayerState& player)
+{
+    // Moving obstacles can set a ball rolling even without a dart.
+    if(!m_puttPending) return;
+    m_puttPending = false;
+    const auto cup = cupPosition();
+    const float start = std::hypot(player.shotStart.x - cup.x, player.shotStart.y - cup.y);
+    const float rim = m_course.holes[m_currentHole].cupRadius + BALL_RADIUS_PX;
+    if(player.holedOut[m_currentHole])
+    {
+        m_caddie.play(start >= 6 * rim ? "what-a-putt" : "nice-shot");
+        return;
+    }
+    if(!b2Body_IsValid(player.ballBody) || player.strokes[m_currentHole] >= STROKE_CAP) return;
+    float x, y;
+    getBodyPositionPx(*m_world, player.ballBody, x, y);
+    const float left = std::hypot(x - cup.x, y - cup.y);
+    if(left <= 2 * rim && start > left + BALL_RADIUS_PX) m_caddie.play("so-close");
+    else if(start >= 8 * rim && left < start / 3) m_caddie.play("nice-shot");
+}
 
 void MiniGolfGame::onBallSettled()
 {
@@ -1074,6 +1142,7 @@ void MiniGolfGame::onBallSettled()
     if(b2Body_IsValid(p.ballBody)) freezeBody(p.ballBody);
 
     m_settleTimer = 0.0f;
+    commentOnPutt(p);
 
     const bool capped = (p.strokes[m_currentHole] >= STROKE_CAP);
     const bool holed  = p.holedOut[m_currentHole];
@@ -1178,6 +1247,11 @@ void MiniGolfGame::endCurrentTurn()
 {
     discardPendingDarts();
     m_throwsRemainingInTurn = 0;
+    // This path runs again on pickup. A scramble score counts on selection.
+    const auto& player=m_players[m_currentPlayer];
+    if(!m_waitingForCollect && player.strokes[m_currentHole]>=STROKE_CAP &&
+       !player.holedOut[m_currentHole] && (m_options.teams!=TeamMode::Scramble || m_committingScramble))
+        m_effects.playEffect("limit");
     m_waitingForCollect = !m_collectedThisTurn;
     if(m_waitingForCollect) return;
     if(!m_committingScramble && finishTeamAttempt()) return;
@@ -1197,6 +1271,7 @@ void MiniGolfGame::endCurrentTurn()
 
 void MiniGolfGame::beginNextTurn()
 {
+    m_puttPending = false;
     m_mishitTimer = 0.f;
     // Also covers scramble attempts and handoffs triggered outside update().
     discardPendingDarts();
@@ -1283,6 +1358,7 @@ void MiniGolfGame::advanceToNextHole()
             m_holeStarter = candidate;
     }
     buildCurrentHole();
+    if(n > 1) m_caddie.play("honors");
 }
 
 

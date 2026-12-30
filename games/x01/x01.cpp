@@ -14,6 +14,7 @@
 #include "games/main_menu.hpp"
 #include "players/players.hpp"
 
+#include <bitset>
 #include <cstdio>
 #include <SDL3/SDL_keycode.h>
 #include <SDL3/SDL_gamepad.h>
@@ -44,13 +45,14 @@ static bool satisfiesRule(X01InOutRule rule, DartSegment segment)
 
 
 X01Game::X01Game(X01Variant variant, X01InOutRule outRule, X01InOutRule inRule,
-                 uint8_t legsToWin, X01StartingPlayer startingPlayer)
+                 uint8_t legsToWin, X01StartingPlayer startingPlayer, bool announcer)
     : Game("X01")
     , m_variant(variant)
     , m_outRule(outRule)
     , m_inRule(inRule)
     , m_legsToWin(legsToWin)
     , m_startingPlayer(startingPlayer)
+    , m_announcerEnabled(announcer)
     , m_fontId(INVALID_FONT_ID)
     , m_largeFontId(INVALID_FONT_ID)
     , m_board()
@@ -98,7 +100,66 @@ Status X01Game::init(FrameID frameId)
     m_legStartPlayer = 0;
     m_currentLeg = 1;
 
+    if(m_announcerEnabled) m_caller.load("assets/games/x01/audio/classic-caller");
     return STATUS_OK;
+}
+
+bool X01Game::canCheckOut(uint16_t score) const
+{
+    if(score == 0 || score > 180) return false;
+    // Work backwards from legal finishing darts. Each earlier dart can
+    // add any board value, or be omitted for one- and two-dart finishes.
+    std::bitset<181> finishes;
+    for(uint8_t i = 0; i < DART_NUM_SEGMENTS; ++i)
+    {
+        const auto segment = static_cast<DartSegment>(i);
+        if(satisfiesRule(m_outRule, segment)) finishes.set(getSegmentPoints(segment));
+    }
+    for(int dart = 0; dart < 2; ++dart)
+    {
+        const auto previous = finishes;
+        for(uint8_t i = 0; i < DART_NUM_SEGMENTS; ++i)
+            finishes |= previous << getSegmentPoints(static_cast<DartSegment>(i));
+    }
+    return finishes.test(score);
+}
+
+void X01Game::announceNumber(uint16_t points, bool checkoutPrompt)
+{
+    // Prefer complete readings where available, including the special 180.
+    const auto number = std::to_string(points);
+    if(checkoutPrompt && m_caller.play("require-" + number)) return;
+    std::vector<std::string> clips;
+    if(checkoutPrompt) clips.push_back("require");
+    if(m_caller.has(number))
+        clips.push_back(number);
+    else
+    {
+        if(points > 100)
+        {
+            clips.push_back("hundred-and");
+            points -= 100;
+        }
+        if(points > 20 && points % 10 != 0)
+        {
+            clips.push_back(std::to_string(points - points % 10));
+            points %= 10;
+        }
+        clips.push_back(std::to_string(points));
+    }
+    m_caller.playSequence(clips);
+}
+
+void X01Game::finishVisit()
+{
+    if(m_waitingForCollect) return;
+    m_waitingForCollect = true;
+    m_throwsRemaining = 0;
+    const auto remaining = m_playerScores[m_currentPlayerIndex];
+    if(m_showBust) m_caller.play("bust");
+    else if(remaining == 0)
+        m_caller.play(m_playerLegs[m_currentPlayerIndex] >= m_legsToWin ? "match" : "leg");
+    else announceNumber(m_turnStartScore - remaining, false);
 }
 
 
@@ -155,7 +216,7 @@ void X01Game::update(float deltaTime)
             m_statusText = "Waiting for Throw";
             m_hitPositions.push_back(pos);
             m_turnScoreProgression.push_back(score);
-            if(m_throwsRemaining == 0) m_waitingForCollect = true;
+            if(m_throwsRemaining == 0) finishVisit();
             continue;
         }
 
@@ -181,7 +242,7 @@ void X01Game::update(float deltaTime)
                 m_hitPositions.push_back(pos);
                 m_board.highlightSegment(segment.value());
                 m_turnScoreProgression.push_back(score); // score unchanged
-                if(m_throwsRemaining == 0) m_waitingForCollect = true;
+                if(m_throwsRemaining == 0) finishVisit();
                 continue;
             }
         }
@@ -217,9 +278,8 @@ void X01Game::update(float deltaTime)
         {
             LOG_INFO(GAME_MANAGER_LOG_ID, "X01: Player {} busts!", m_currentPlayerIndex);
             score = m_turnStartScore;
-            m_throwsRemaining = 0;
             m_showBust = true;
-            m_waitingForCollect = true;
+            finishVisit();
 
             // Still highlight the segment that caused the bust
             m_hitSegments.push_back(segment.value());
@@ -239,13 +299,12 @@ void X01Game::update(float deltaTime)
             m_playerTotalPoints[m_currentPlayerIndex] += m_turnStartScore;
             m_playerTotalDarts[m_currentPlayerIndex] += dartsThisVisit;
 
-            m_throwsRemaining = 0;
-            m_waitingForCollect = true;
             m_statusText = "Collect Darts";
 
             // Pre-increment leg count so render can check match vs leg win
             m_playerLegs[m_currentPlayerIndex]++;
             m_legWinnerIndex = m_currentPlayerIndex;
+            finishVisit();
             continue;
         }
 
@@ -260,7 +319,7 @@ void X01Game::update(float deltaTime)
         // All throws used — wait for board to be cleared
         if(m_throwsRemaining == 0)
         {
-            m_waitingForCollect = true;
+            finishVisit();
         }
 
     }
@@ -272,6 +331,9 @@ void X01Game::onDartsCollected()
     if(m_gameOver) return;
 
     LOG_INFO(GAME_MANAGER_LOG_ID, "X01: Board cleared");
+
+    // An early pickup is the first indication that a partial visit is over.
+    if(!m_waitingForCollect && m_throwsRemaining < 3) finishVisit();
 
     m_board.unhighlightAll();
     m_hitSegments.clear();
@@ -342,6 +404,7 @@ void X01Game::onDartsCollected()
         m_turnScoreProgression.clear();
         m_turnStartScore = m_playerScores[m_currentPlayerIndex];
         m_statusText = "Waiting for Throw";
+        if(canCheckOut(m_turnStartScore)) announceNumber(m_turnStartScore, true);
     }
 }
 
@@ -562,6 +625,7 @@ void X01Game::renderLeftPlayerDetail()
 
 void X01Game::shutdown()
 {
+    m_caller.close();
     if(m_largeFontId != INVALID_FONT_ID)
     {
         unloadFont(m_largeFontId);
@@ -626,7 +690,7 @@ void X01Game::onMissedThrow()
     {
         m_turnScoreProgression.push_back(m_playerScores[m_currentPlayerIndex]);
     }
-    if(m_throwsRemaining == 0) m_waitingForCollect = true;
+    if(m_throwsRemaining == 0) finishVisit();
 }
 
 

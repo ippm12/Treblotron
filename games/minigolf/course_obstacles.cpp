@@ -99,13 +99,41 @@ void MiniGolfGame::moveObstacles(float dt)
     for(size_t i=0;i<h.bumpers.size();++i)
         move(m_bumperBodies[i],h.bumpers[i].center,h.bumpers[i].rail);
 }
-void MiniGolfGame::penalizeHazard(size_t player,Vec2 position,bool water)
+void MiniGolfGame::playContactSounds()
+{
+    // Box2D reports closing speed at impact, even after a bounce reverses
+    // the ball. Resting and sliding contacts don't generate hit events.
+    const auto events=b2World_GetContactEvents(m_world->id());
+    for(int i=0;i<events.hitCount;++i) {
+        const auto& hit=events.hitEvents[i];
+        const auto a=b2Shape_GetBody(hit.shapeIdA), b=b2Shape_GetBody(hit.shapeIdB);
+        // Balls are the only dynamic bodies on the course.
+        const auto other=b2Body_GetType(a)==b2_dynamicBody ? b:a;
+        const char* sound="ball";
+        if(b2Body_GetType(other)!=b2_dynamicBody) {
+            const auto wall=std::find_if(m_wallBodies.begin(),m_wallBodies.end(),
+                [&](auto body){return B2_ID_EQUALS(body,other);});
+            if(wall==m_wallBodies.end()) continue; // Bumpers sound on the kick.
+            if(wall-m_wallBodies.begin()<4) sound="rail";
+            else sound=b2Body_GetType(other)==b2_kinematicBody ? "moving-wall":"wall";
+        }
+        // Adjacent wall pieces can report the same strike across a seam.
+        auto& next=m_nextImpact[sound];
+        if(m_courseTime<next) continue;
+        next=m_courseTime+0.05;
+        const float speed=m_world->metersToPixels(hit.approachSpeed);
+        m_effects.playEffect(sound,std::clamp(speed/500.0f,0.25f,1.0f));
+    }
+}
+
+void MiniGolfGame::penalizeHazard(size_t player,Vec2 position,Hazard hazard)
 {
     auto& p=m_players[player];
     if(p.hazardTimer>0 || p.hazardImmunity>0 || p.respawnProtected || p.holedOut[m_currentHole]) return;
     p.strokes[m_currentHole]=static_cast<uint8_t>(std::min<int>(STROKE_CAP,p.strokes[m_currentHole]+1));
     p.hazardPosition=position;
-    p.waterSplash=water;
+    p.waterSplash=hazard==Hazard::Water;
+    m_effects.playEffect(p.waterSplash ? "water" : hazard==Hazard::Laser ? "laser" : "crush");
     p.hazardTimer=0.8f;
     p.crushTimer=0; p.crushWallA=p.crushWallB=-1;
     p.trail.clear();
@@ -114,6 +142,7 @@ void MiniGolfGame::penalizeHazard(size_t player,Vec2 position,bool water)
     freezeBody(p.ballBody);
     b2Body_Disable(p.ballBody); // No invisible ball collision during the splash.
     if(player==m_currentPlayer) {
+        m_puttPending=false;
         m_settleTimer=0;
         if(m_phase==Phase::Aiming) m_phase=Phase::BallInMotion;
     }
@@ -157,16 +186,16 @@ void MiniGolfGame::updateObstacles(float dt)
                 if(touchesLaser(pos,l,obstaclePosition(l.center,l.rail),BALL_RADIUS_PX)) inside=true;
             if(!inside) p.respawnProtected=false;
         }
-        if(p.crushTimer>=0.15f) penalizeHazard(i,pos,false);
+        if(p.crushTimer>=0.15f) penalizeHazard(i,pos,Hazard::Crush);
         if(p.hazardTimer>0) continue;
         for(const auto& s:h.surfaces)
             if(s.kind==SurfaceKind::Water && insidePatch(pos,s.center,s.size,4,s.angleDegrees)) {
-                penalizeHazard(i,pos,true); break;
+                penalizeHazard(i,pos,Hazard::Water); break;
             }
         if(p.hazardTimer>0) continue;
         for(const auto& l:h.lasers)
             if(laserActive(l,m_courseTime) && touchesLaser(pos,l,obstaclePosition(l.center,l.rail),BALL_RADIUS_PX)) {
-                penalizeHazard(i,pos,false); break;
+                penalizeHazard(i,pos,Hazard::Laser); break;
             }
         if(p.hazardTimer>0) continue;
         for(size_t bi=0;bi<h.bumpers.size();++bi) {
@@ -188,6 +217,7 @@ void MiniGolfGame::updateObstacles(float dt)
                 if(directedSpeed>0) { vx*=target/directedSpeed; vy*=target/directedSpeed; }
                 setBodyVelocityPx(*m_world,p.ballBody,vx,vy);
                 p.bumperCooldown=0.16f;
+                m_effects.playEffect("bumper");
                 m_bumperAnimation[bi]=0.35f;
             }
         }
@@ -237,9 +267,11 @@ void MiniGolfGame::updateObstacles(float dt)
             b2Body_SetTransform(p.ballBody,m_world->pixelsToMeters(dest.x,dest.y),b2Rot_identity);
             setBodyVelocityPx(*m_world,p.ballBody,outgoing.x,outgoing.y);
             p.portalCooldown=0.25f;
+            m_effects.playEffect("portal");
+            p.surface=surfaceResponse(h,dest,m_courseTime).kind;
             p.blockedPortalPair=exit.pair;
             p.trail.clear(); // No line across the teleport, and orientation is preserved.
-            p.cupBounced=false; p.cupRejectTimer=0;
+            p.cupBounced=false; p.cupRejectTimer=0; p.cupEntrySpeed=-1;
             break;
         }
     }

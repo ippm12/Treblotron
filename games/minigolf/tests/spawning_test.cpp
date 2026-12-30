@@ -46,7 +46,7 @@ void test_spawning()
         g.m_players[0].shotStart={500,700};
         g.m_players[1].shotStart={900,700};
         place(g,{500,700},1);
-        g.penalizeHazard(0,{700,500},true);
+        g.penalizeHazard(0,{700,500},Hazard::Water);
         for(int step=0;step<150;++step) g.updateObstacles(0.01f);
         assert(near(position(g).x,500) && near(position(g,1).x,900));
         assert(g.m_players[0].strokes[0]==1 && g.m_players[1].strokes[0]==0);

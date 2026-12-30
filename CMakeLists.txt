@@ -360,14 +360,6 @@ if(TREBLOTRON_BUILD_APP)
                     "${game_dir}/*.h" "${game_dir}/*.hpp" "${game_dir}/*.cpp")
                 target_sources(${PRJ_NAME} PRIVATE ${GAME_SRCS})
                 target_include_directories(${PRJ_NAME} PRIVATE ${game_dir})
-                # Copy per-game assets if they exist
-                if(EXISTS "${game_dir}/assets")
-                    add_custom_command(TARGET ${PRJ_NAME} POST_BUILD
-                        COMMAND ${CMAKE_COMMAND} -E copy_directory
-                        ${game_dir}/assets
-                        $<TARGET_FILE_DIR:${PRJ_NAME}>/assets/games/${game_name}
-                    )
-                endif()
             endif()
         endif()
     endforeach()
@@ -1226,10 +1218,21 @@ if(TREBLOTRON_BUILD_APP)
     set_property(TARGET ${PRJ_NAME} PROPERTY SOURCES startup.cpp ${TREBLOTRON_WIN_RESOURCES})
     target_link_libraries(${PRJ_NAME} PRIVATE TreblotronRuntime)
 
-    # Modules own their additional targets and packaging rules.
+    # Keep each game's assets together, including edits without a C++ relink.
     foreach(game_dir ${GAME_SUBDIRS})
+        get_filename_component(game_name "${game_dir}" NAME)
+        if(EXISTS "${game_dir}/assets")
+            add_custom_target(${game_name}_assets
+                COMMAND ${CMAKE_COMMAND} -E copy_directory
+                    "${game_dir}/assets"
+                    "$<TARGET_FILE_DIR:${PRJ_NAME}>/assets/games/${game_name}"
+                COMMENT "Staging ${game_name} assets")
+            add_dependencies(${PRJ_NAME} ${game_name}_assets)
+            install(DIRECTORY "${game_dir}/assets/"
+                DESTINATION "${TREBLOTRON_INSTALL_BIN}/assets/games/${game_name}"
+                COMPONENT treblotron)
+        endif()
         if(EXISTS "${game_dir}/CMakeLists.txt")
-            get_filename_component(game_name ${game_dir} NAME)
             add_subdirectory("${game_dir}" "games/${game_name}")
         endif()
     endforeach()

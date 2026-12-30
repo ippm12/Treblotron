@@ -10,6 +10,7 @@
 #define X01_HPP
 
 #include "game_lib/game.hpp"
+#include "game_lib/sound_player.hpp"
 #include "game_lib/entities/dart_board.hpp"
 #include <string>
 #include <vector>
@@ -46,7 +47,8 @@ class X01Game : public Game
                         X01InOutRule outRule = X01InOutRule::Double,
                         X01InOutRule inRule  = X01InOutRule::Any,
                         uint8_t legsToWin = 1,
-                        X01StartingPlayer startingPlayer = X01StartingPlayer::Rotate);
+                        X01StartingPlayer startingPlayer = X01StartingPlayer::Rotate,
+                        bool announcer = true);
         ~X01Game() override = default;
 
         Status init(FrameID frameId) override;
@@ -67,12 +69,18 @@ class X01Game : public Game
         void renderRightScoreboard();
         void renderLeftPlayerDetail();
         void renderGameOver();
+        void finishVisit();
+        void announceNumber(uint16_t points, bool checkoutPrompt);
+        bool canCheckOut(uint16_t score) const;
+
+        SoundPlayer m_caller;
 
         X01Variant        m_variant;
         X01InOutRule      m_outRule;
         X01InOutRule      m_inRule;
         uint8_t           m_legsToWin;
         X01StartingPlayer m_startingPlayer;
+        bool         m_announcerEnabled;
         FontID       m_fontId;
         FontID       m_largeFontId;
         DartBoard    m_board;

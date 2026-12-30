@@ -15,6 +15,7 @@
 #define MINIGOLF_HPP
 
 #include "game_lib/game.hpp"
+#include "game_lib/sound_player.hpp"
 #include "game_lib/box2d/physics_world.hpp"
 #include "game_lib/box2d/physics_body.hpp"
 #include "game_lib/box2d/physics_camera.hpp"
@@ -27,6 +28,7 @@
 
 #include <array>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 
@@ -34,12 +36,15 @@ namespace MiniGolf
 {
 
 enum class TeamMode : uint8_t { Individual, AlternateShot, Scramble };
+enum class Hazard { Water, Laser, Crush };
 struct GameOptions {
     bool ballCollisions=true;
     uint8_t holeCount=9;
     uint8_t startHole=0;
     TeamMode teams=TeamMode::Individual;
     std::string courseDirectory{};
+    bool announcer=true;
+    bool soundEffects=true;
 };
 inline Course selectedCourse(CourseId id,const GameOptions& options) {
     const auto source=options.courseDirectory.empty() ? buildCourse(id) : loadCourse(options.courseDirectory);
@@ -71,6 +76,7 @@ struct PlayerState
     b2BodyId          ballBody = b2_nullBodyId;
     PhysicsUserData   ballUserData;
     BallRoll          roll;
+    std::optional<SurfaceKind> surface;
 
     // Where this ball has been since the current stroke was struck, oldest
     // first, in world-space pixels. Rendered as the fading trail behind it.
@@ -81,6 +87,7 @@ struct PlayerState
     // rejected ball cannot be batted back and forth forever.
     bool              cupBounced     = false;
     float             cupRejectTimer = 0.0f;
+    float             cupEntrySpeed = -1.0f;
     Vec2              shotStart;
     bool              hasSpawned = false;
     bool              pendingReturn = false;
@@ -165,6 +172,7 @@ class MiniGolfGame : public Game
         void processDart(const DartPosition& pos);
         void discardPendingDarts();
         void onBallSettled();
+        void commentOnPutt(const PlayerState& player);
         void endCurrentTurn();
         void countRemainingMisses();
         void beginNextTurn();
@@ -183,7 +191,9 @@ class MiniGolfGame : public Game
         void moveObstacles(float dt);
         void updateObstacles(float dt);
         void renderObstacles(bool drawSurfaces=true,bool drawRails=true);
-        void penalizeHazard(size_t player, Vec2 position, bool water);
+        void penalizeHazard(size_t player, Vec2 position, Hazard hazard);
+        void playContactSounds();
+        void playCupSound(const PlayerState& player, float distance, float speed, float cross);
         Vec2 obstaclePosition(Vec2 base, int rail) const;
         Vec2 cupPosition() const;
 
@@ -210,6 +220,12 @@ class MiniGolfGame : public Game
         GameOptions  m_options;
         CourseId     m_courseId;
         Course       m_course;
+        SoundPlayer  m_caddie;
+        SoundPlayer  m_effects;
+        std::unordered_map<std::string, double> m_nextImpact;
+        std::unordered_map<std::string, bool> m_cupVariant;
+        bool         m_puttPending = false;
+        float        m_puttTime = 0.0f;
 
         FontID       m_fontId      = INVALID_FONT_ID;
         FontID       m_largeFontId = INVALID_FONT_ID;

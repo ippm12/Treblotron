@@ -2,6 +2,7 @@
 #include "course_defs.hpp"
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace MiniGolf {
 // Evaluated from absolute simulation time: pauses and corners do not drift
@@ -98,7 +99,11 @@ inline bool insidePatch(Vec2 p, Vec2 center, Vec2 size, float inset=0,float degr
     return std::abs(local.x)<=std::max(0.0f,size.x*0.5f-inset)
         && std::abs(local.y)<=std::max(0.0f,size.y*0.5f-inset);
 }
-struct SurfaceResponse { float resistance=1; float grip=45; };
+struct SurfaceResponse {
+    float resistance=1;
+    float grip=45;
+    std::optional<SurfaceKind> kind{};
+};
 inline SurfaceResponse surfaceResponse(const CourseHole& h, Vec2 p, double /*time*/)
 {
     // Match visual priority, independent of the order patches were authored.
@@ -109,10 +114,10 @@ inline SurfaceResponse surfaceResponse(const CourseHole& h, Vec2 p, double /*tim
         if(surfaceLayer(s.kind)<priority) continue;
         priority=surfaceLayer(s.kind);
         switch(s.kind) {
-            case SurfaceKind::Sand: result={5.25f,65}; break;
-            case SurfaceKind::Rough: result={2.5f,55}; break;
-            case SurfaceKind::Ice: result={0.12f,0.5f}; break;
-            case SurfaceKind::Water: result={1,45}; break;
+            case SurfaceKind::Sand: result={5.25f,65,s.kind}; break;
+            case SurfaceKind::Rough: result={2.5f,55,s.kind}; break;
+            case SurfaceKind::Ice: result={0.12f,0.5f,s.kind}; break;
+            case SurfaceKind::Water: result={1,45,s.kind}; break;
         }
     }
     return result;

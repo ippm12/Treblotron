@@ -39,7 +39,7 @@ void test_settings()
         assert(near(position(g).x,600) && near(position(g,1).x,600));
         assert(!g.m_players[0].pendingReturn && !g.m_players[1].pendingReturn);
         g.m_players[0].shotStart={600,700};
-        g.penalizeHazard(0,{600,700},true);
+        g.penalizeHazard(0,{600,700},Hazard::Water);
         for(int i=0;i<100;++i) g.updateObstacles(0.01f);
         assert(b2Body_IsValid(g.m_players[1].ballBody) && !g.m_players[1].pendingReturn);
         place(g,{base.areaTopLeft.x+BALL_RADIUS_PX+1,700});
