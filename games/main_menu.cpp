@@ -408,6 +408,8 @@ void MainMenu::openCard()
     {
         m_boardIndex = m_boardPage = 0;
         m_scoresReadable = HighScores::load(m_boards);
+        // Hole records appear together on the scorecard, not as nine extra pages per course.
+        std::erase_if(m_boards, [](const auto& board) { return board.metric == HighScores::Metric::GolfHole; });
         m_state = MenuState::HighScores;
     }
     else if(card.type == CardType::Vision)

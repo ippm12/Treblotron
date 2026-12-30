@@ -48,7 +48,7 @@ stay with the intermediate assets under `build/figassets/` by default.
 | X01 | [Remaining score and visit](ui/x01.png) | [Collect darts](ui/collect.png) |
 | Cricket | [Marks and points](ui/cricket.png) | [Chalk animation](ui/cricket.mp4) · [Cut-throat scoring](ui/cricket-cut.png) · [Game setup](ui/cricket-setup.png) |
 | Dartfleet | [Battle radar](ui/dartfleet.png) | [Hit and sinking animation](ui/dartfleet.mp4) · [Fleet placement](ui/placement.png) |
-| Mini Golf | [Treble Beach](ui/minigolf.png) | [Scorecard](ui/scorecard.png) |
+| Mini Golf | [Treble Beach](ui/minigolf.png) | [Live records](ui/scorecard.png) · [Final scorecard](ui/scorecard-final.png) |
 
 The [player list](ui/players.png), [audio controls](ui/settings.png),
 [high scores](ui/high_scores.png), [pause menu](ui/pause.png) and

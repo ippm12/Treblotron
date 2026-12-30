@@ -93,6 +93,17 @@ controller **Y** to toggle the scorecard, hold either to peek, or click
 **Scorecard**. A new putt returns you to the course. The final scorecard
 highlights everyone tied for first.
 
+The **Course record** row shows the best stroke count and a record holder
+for each hole. Its total is the lowest completed round on the selected holes,
+even when different players hold the individual hole records. A solid teal
+dot marks a new best and a hollow dot marks a tie with the previous record.
+A dash means there's no saved result yet. [See an example scorecard](docs/images/ui/scorecard.png).
+
+Hole records save when the group finishes each hole. They carry across
+round lengths for the same course, hole, par, team mode and collision
+setting. A pickup at the stroke cap counts toward the round total but
+cannot set a hole record. Older saves contain round totals only.
+
 Circles mark birdies and squares mark bogeys. Double outlines mean two or
 more strokes under or over par. Par has no outline. An asterisk marks an
 unfinished score, which stays out of the totals until the hole is complete.
@@ -120,7 +131,7 @@ Tied scores share a rank.
 | X01 | Fewest darts in a winning leg and highest checkout, by starting score and in/out rules |
 | Cricket | Fewest darts to win, plus the winner's points in Standard mode |
 | Dartfleet | Fewest darts to win, by volley and fleet sizes |
-| Mini Golf | Lowest stroke total for each player or team over a completed round, by course, holes and playing mode |
+| Mini Golf | Lowest completed round by course, holes and rules, with individual hole records on the scorecard |
 
 Records save automatically in `config/high_scores.json` alongside board
 alignment. See [where your data lives](docs/SETUP.md#where-your-data-lives)

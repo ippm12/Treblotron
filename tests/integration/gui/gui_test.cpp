@@ -261,6 +261,12 @@ int main(int argc, char**)
     options.courseDirectory = appAssetPath("assets/games/minigolf/courses/treble-beach");
     auto golf = std::make_shared<MiniGolf::MiniGolfGame>(MiniGolf::CourseId::TestHole,options);
     assert(gm.loadGame(golf) == STATUS_OK);
+    // A previous round and independent hole bests, including one to beat
+    // and one to tie on this card. Keep the preview independent of saved games.
+    const int holeBests[] = {3,2,1,3,2,2,2,2,3};
+    for(int h = 0; h < 9; ++h)
+        golf->m_previousRecords.holes[h] = {holeBests[h], h%2 ? "Casey" : "Sam"};
+    golf->m_previousRecords.round = {25, "Casey"};
     for(int h = 0; h < 3; ++h)
     {
         for(int p = 0; p < 4; ++p)
@@ -274,6 +280,20 @@ int main(int argc, char**)
     capture(gm, "minigolf", bench);
     golf->m_scorecardOpen = true;
     capture(gm, "scorecard", false);
+    const auto live = golf->courseRecords();
+    assert(live.holes[0].holder == "Morgan" && live.holes[1].holder == "Casey");
+    assert(live.round.strokes == 25 && live.round.holder == "Casey");
+    for(int h = 3; h < 9; ++h)
+    {
+        for(int p = 0; p < 4; ++p)
+        {
+            golf->m_players[p].strokes[h] = p ? 3+(h+p)%2 : 2+h%2;
+            golf->m_players[p].finishedHole[h] = true;
+        }
+        golf->advanceToNextHole();
+    }
+    assert(golf->courseRecords().round.strokes == 24 && golf->courseRecords().round.holder == "Morgan");
+    capture(gm, "scorecard-final", false);
     gm.unloadGame();
     golf.reset(); c.reset(); x.reset(); fleet.reset(); menu.reset();
     gm.shutdown();

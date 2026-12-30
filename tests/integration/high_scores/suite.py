@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 NAME = 'integration/high_scores'
@@ -13,6 +14,10 @@ def run(context, render=False):
     assert scores.exists()
     print(context.run(exe, output, 'reload', render=True).stdout, end='')
     valid = scores.read_bytes()
+    legacy = json.loads(valid)
+    legacy['boards'] = [board for board in legacy['boards'] if board['metric'] != 'minigolf.hole']
+    scores.write_text(json.dumps(legacy), encoding='utf-8')
+    print(context.run(exe, output, 'legacy', render=True).stdout, end='')
     # Unknown versions and damaged files should survive a save attempt.
     for data in (b'{"version":2,"boards":[]}', b'{"version":1,"boards":['):
         scores.write_bytes(data)

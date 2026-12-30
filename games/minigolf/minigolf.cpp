@@ -259,6 +259,7 @@ Status MiniGolfGame::init(FrameID frameId)
     if(m_options.holeCount!=3 && m_options.holeCount!=6 && m_options.holeCount!=9) m_options.holeCount=9;
     m_options.startHole=m_options.holeCount==9 ? 0 : (m_options.startHole/3%3)*3;
     m_course = selectedCourse(m_courseId,m_options);
+    loadCourseRecords();
     if(m_options.announcer) m_caddie.load("assets/games/minigolf/audio/kiwi-caddie");
     if(m_options.soundEffects) m_effects.load("assets/games/minigolf/audio/effects", 8, AudioGroup::Effects);
 
@@ -1303,7 +1304,7 @@ void MiniGolfGame::endCurrentTurn()
     m_committingScramble = false;
     if(allPlayersFinishedHole())
     {
-        if(m_currentHole + 1 == m_options.holeCount) saveRoundScores();
+        saveCourseRecords();
         m_phase      = Phase::HoleTransition;
         m_phaseTimer = 0.0f;
     }

@@ -5,7 +5,7 @@
 
 namespace HighScores
 {
-enum class Metric { LegDarts, Checkout, CricketDarts, CricketPoints, FleetDarts, GolfStrokes };
+enum class Metric { LegDarts, Checkout, CricketDarts, CricketPoints, FleetDarts, GolfStrokes, GolfHole };
 
 struct Entry
 {

@@ -212,7 +212,22 @@ class MiniGolfGame : public Game
         };
         bool scorePosted(size_t player, size_t hole) const;
         RoundScore roundScore(size_t player) const;
-        void saveRoundScores() const;
+        struct BestScore {
+            int strokes = 0;
+            std::string holder;
+        };
+        struct CourseRecords {
+            std::array<BestScore, HOLES_PER_GAME> holes;
+            BestScore round;
+        };
+        CourseRecords m_previousRecords;
+        bool m_recordsReadable = true;
+        bool m_recordsSaved = true;
+        std::string recordMode(std::optional<int> hole = {}) const;
+        bool validHoleRecord(size_t player, size_t hole) const;
+        void loadCourseRecords();
+        void saveCourseRecords();
+        CourseRecords courseRecords() const;
         void renderScorecard();
         void scorecardInput(bool pressed);
         bool handleScorecardClick(float x, float y);
