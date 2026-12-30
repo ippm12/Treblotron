@@ -116,6 +116,37 @@ void SoundPlayer::close()
     }
     m_clips.clear();
     m_variants.clear();
+    m_loopName.clear();
+    m_loopOffset = 0;
+}
+
+void SoundPlayer::updateLoop(const std::string& name, float gain)
+{
+    if(!ready()) return;
+    auto* stream = m_streams.front();
+    gain = std::clamp(gain,0.f,1.f) * audioLevel(m_group) / 10.f;
+    if(!m_loopName.empty() && (gain == 0 || name != m_loopName))
+    {
+        SDL_ClearAudioStream(stream);
+        m_loopName.clear();
+        m_loopOffset = 0;
+    }
+    if(gain == 0) return;
+    const auto it = m_clips.find(name);
+    if(it == m_clips.end()) return;
+    m_loopName = name;
+    SDL_SetAudioStreamGain(stream,gain);
+    // Keep a short buffer so playback naturally winds down on pause.
+    constexpr int chunk = format.freq / 20 * sizeof(int16_t);
+    const auto& clip = it->second;
+    int queued = SDL_GetAudioStreamQueued(stream);
+    while(queued >= 0 && queued < 2*chunk)
+    {
+        const int n = static_cast<int>(std::min<size_t>(chunk,clip.size()-m_loopOffset));
+        if(!SDL_PutAudioStreamData(stream,clip.data()+m_loopOffset,n)) break;
+        m_loopOffset = (m_loopOffset+n)%clip.size();
+        queued += n;
+    }
 }
 
 bool SoundPlayer::has(const std::string& name) const

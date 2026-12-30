@@ -71,7 +71,8 @@ class MainMenu : public Game
         std::vector<MenuCard> m_cards;
         int m_cursorCol;
         int m_cursorRow;
-        static constexpr int COLUMNS = 4;
+        static constexpr int COLUMNS = 4; // Settings and records
+        static constexpr int GAME_COLUMNS = 5;
         int m_gameCount = 0;
         ImageID m_logo = INVALID_IMAGE_ID;
 
@@ -128,7 +129,7 @@ class MainMenu : public Game
 
         // Helpers
         int  cardIndexAt(int col, int row) const;
-        int  gameRows() const { return (m_gameCount + COLUMNS - 1) / COLUMNS; }
+        int  gameRows() const { return (m_gameCount + GAME_COLUMNS - 1) / GAME_COLUMNS; }
         void openCard();
         void clampCursor();
 

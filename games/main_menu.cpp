@@ -38,7 +38,6 @@ static constexpr float    WINDOW_H      = 1080.0f;
 
 // Card grid
 static constexpr float    LEFT_MARGIN   = 66.0f;
-static constexpr float    CARD_W        = 432.0f;
 static constexpr float    CARD_GAP      = 20.0f;
 static constexpr uint32_t CARD_Z        = 10;
 
@@ -124,7 +123,13 @@ Status MainMenu::init(FrameID frameId)
         // Covers fill the card edge to edge, so no destination blending is needed.
         if(cover != INVALID_IMAGE_ID && frameId != INVALID_FRAME_ID)
             if(auto* tex = getImageTexture(frameId, cover))
+            {
                 SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
+                // Software rendering otherwise resamples all five covers with
+                // bilinear filtering on every menu frame.
+                if(SDL_strcmp(SDL_GetRendererName(getFrameRenderer(frameId)), "software") == 0)
+                    SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
+            }
         m_cards.push_back({CardType::Game, i, cover});
     }
     m_cards.push_back({CardType::PlayerSettings, 0});
@@ -349,10 +354,10 @@ void MainMenu::onGamepadButton(uint8_t button, bool pressed)
 
 int MainMenu::cardIndexAt(int col, int row) const
 {
-    if(col < 0 || col >= COLUMNS || row < 0) return -1;
+    if(col < 0 || col >= (row < gameRows() ? GAME_COLUMNS : COLUMNS) || row < 0) return -1;
     if(row < gameRows())
     {
-        int game = row * COLUMNS + col;
+        int game = row * GAME_COLUMNS + col;
         return game < m_gameCount ? game : -1;
     }
     int index = m_gameCount + (row - gameRows()) * COLUMNS + col;
@@ -363,7 +368,7 @@ void MainMenu::clampCursor()
 {
     const int utilities = static_cast<int>(m_cards.size()) - m_gameCount;
     m_cursorRow = std::clamp(m_cursorRow, 0, gameRows() + (utilities - 1) / COLUMNS);
-    m_cursorCol = std::clamp(m_cursorCol, 0, COLUMNS - 1);
+    m_cursorCol = std::clamp(m_cursorCol, 0, (m_cursorRow < gameRows() ? GAME_COLUMNS : COLUMNS) - 1);
     while(m_cursorCol > 0 && cardIndexAt(m_cursorCol, m_cursorRow) < 0) --m_cursorCol;
 }
 
@@ -554,13 +559,15 @@ void MainMenu::renderCardGrid()
     for(int row = std::max(0, shelf); row < gameRows() + 2; ++row)
     {
         if(row < gameRows() && row != shelf) continue;
-        for(int col = 0; col < COLUMNS; ++col)
+        const int columns = row < gameRows() ? GAME_COLUMNS : COLUMNS;
+        const float width = (WINDOW_W - 2*LEFT_MARGIN - (columns-1)*CARD_GAP)/columns;
+        for(int col = 0; col < columns; ++col)
         {
             int idx = cardIndexAt(col, row);
             if(idx < 0) continue;
             const auto& card = m_cards[idx];
             const bool active = col == m_cursorCol && row == m_cursorRow;
-            const float x = LEFT_MARGIN + col * (CARD_W + CARD_GAP);
+            const float x = LEFT_MARGIN + col * (width + CARD_GAP);
             std::string cardTitle;
             std::string cardDesc;
             if(card.type == CardType::PlayerSettings)
@@ -619,20 +626,21 @@ void MainMenu::renderCardGrid()
             if(card.type == CardType::Game)
             {
                 constexpr float y = 201, height = 338;
-                if(active) ui.box(x-5, y-5, CARD_W+10, height+10, Palette::SELECT);
-                ui.box(x, y, CARD_W, height, active ? Palette::BG_SELECT : Palette::BG_PANEL);
-                picture(card.cover, x, y, CARD_W, 208);
-                ui.text(cardTitle, x+22, y+251, 254, 1.02f, active ? Palette::SELECT : Palette::TEXT);
+                if(active) ui.box(x-5, y-5, width+10, height+10, Palette::SELECT);
+                ui.box(x, y, width, height, active ? Palette::BG_SELECT : Palette::BG_PANEL);
+                const float coverHeight = width*208/432;
+                picture(card.cover, x, y, width, coverHeight);
+                ui.text(cardTitle, x+18, y+coverHeight+46, width-36, .98f, active ? Palette::SELECT : Palette::TEXT);
                 ui.text("Max " + std::to_string(getRegisteredGames()[card.gameIndex].maxPlayers),
-                        x+CARD_W-22, y+251, 115, .63f, Palette::TEXT_DIM, UI::Align::Right);
-                ui.text(cardDesc, x+22, y+301, CARD_W-44, .68f, Palette::TEXT_DIM);
+                        x+18, y+coverHeight+141, 120, .56f, Palette::TEXT_DIM);
+                ui.text(cardDesc, x+18, y+coverHeight+91, width-36, .64f, Palette::TEXT_DIM);
             }
             else
             {
                 const float y = 640 + (row - gameRows()) * 119;
-                ui.row(x, y, CARD_W, 103, active);
-                ui.text(cardTitle, x+22, y+34, CARD_W-44, .83f, active ? Palette::SELECT : Palette::TEXT);
-                ui.text(cardDesc, x+22, y+74, CARD_W-44, .60f, Palette::TEXT_DIM);
+                ui.row(x, y, width, 103, active);
+                ui.text(cardTitle, x+22, y+34, width-44, .83f, active ? Palette::SELECT : Palette::TEXT);
+                ui.text(cardDesc, x+22, y+74, width-44, .60f, Palette::TEXT_DIM);
             }
         }
     }
@@ -883,8 +891,15 @@ void MainMenu::handleGameSettingsKey(uint32_t keycode)
                     m_showFirstRun=true;
                     return;
                 }
-                // Check if there are any players
-                if(getPlayerCount() == 0)
+                if(desc.rosterError)
+                {
+                    if(!desc.rosterError(m_settingChoices).empty())
+                    {
+                        interfaceSounds().playEffect("invalid");
+                        return;
+                    }
+                }
+                else if(getPlayerCount() == 0)
                 {
                     interfaceSounds().playEffect("invalid");
                     m_showNoPlayersWarning = true;
@@ -892,7 +907,7 @@ void MainMenu::handleGameSettingsKey(uint32_t keycode)
                 }
 
                 // Check if any "Teams" setting is enabled but no teams exist
-                for(int s = 0; s < settingCount; s++)
+                for(int s = 0; !desc.rosterError && s < settingCount; s++)
                 {
                     if(desc.settings[s].name == "Teams" && m_settingChoices[s] > 0
                        && getTeamCount() == 0)
@@ -934,31 +949,40 @@ void MainMenu::renderGameSettings()
     const UI::Canvas ui{fid, m_cardFontId, SETTINGS_Z};
     const UI::Canvas title{fid, m_titleFontId, SETTINGS_Z};
     constexpr float w = WINDOW_W - 2*SETTINGS_LEFT;
+    const float rowsWidth = desc.preview ? w-560 : w;
+    const float pitch = desc.preview ? std::min(ROW_HEIGHT,610.f/std::max(1,settingCount)) : ROW_HEIGHT;
+    const float height = pitch-9;
     title.text(desc.name, SETTINGS_LEFT, 72, w, .90f);
     ui.text(desc.description, SETTINGS_LEFT, 139, w, .78f, Palette::TEXT_DIM);
 
     for(int i = 0; i < settingCount; ++i)
     {
         const bool active = i == m_settingsCursor;
-        const float y = 194 + i * ROW_HEIGHT;
+        const float y = 194 + i * pitch;
         const auto choice = m_settingChoices[i];
         const auto& setting = desc.settings[i];
-        ui.row(SETTINGS_LEFT, y, w, 74, active);
-        ui.text(setting.name, SETTINGS_LEFT+28, y+37, 702, .88f);
+        ui.row(SETTINGS_LEFT, y, rowsWidth, height, active);
+        ui.text(setting.name, SETTINGS_LEFT+28, y+height/2, rowsWidth*.44f, .88f);
         if(m_audioSettings)
         {
             for(size_t j = 0; j < 10; ++j)
                 ui.box(838 + j*60, y+26, 50, 22, j >= choice ? Palette::LINE :
                     active ? Palette::SELECT : Palette::TEXT_DIM);
         }
-        ui.text("<   " + setting.options[choice].label + "   >", SETTINGS_LEFT+w-28, y+37,
-                m_audioSettings ? 285 : 815, .88f, active ? Palette::SELECT : Palette::TEXT_DIM, UI::Align::Right);
+        ui.text("<   " + setting.options[choice].label + "   >", SETTINGS_LEFT+rowsWidth-28, y+height/2,
+                m_audioSettings ? 285 : rowsWidth*.50f, .88f, active ? Palette::SELECT : Palette::TEXT_DIM, UI::Align::Right);
     }
+    if(desc.preview) desc.preview(ui,m_settingChoices,SETTINGS_LEFT+rowsWidth+32,194,528,settingCount*pitch-9);
     const bool ready = m_settingsCursor == settingCount;
-    const float y = 220 + settingCount * ROW_HEIGHT;
+    const float y = 220 + settingCount * pitch;
     ui.box(SETTINGS_LEFT, y, 404, 78, ready ? Palette::SELECT : Palette::BG_RAISED);
     ui.text(m_audioSettings ? "Done" : "Start Game", SETTINGS_LEFT+202, y+39, 360, .9f,
             ready ? Palette::BG : Palette::TEXT, UI::Align::Center);
+    if(desc.rosterError)
+    {
+        const auto error = desc.rosterError(m_settingChoices);
+        if(!error.empty()) ui.text(error, SETTINGS_LEFT+440, y+39, w-440, .76f, Palette::WARNING);
+    }
 
     // Hints
     m_inputHints.render(fid, m_smallFontId, SETTINGS_LEFT, 945.0f, SETTINGS_Z, {

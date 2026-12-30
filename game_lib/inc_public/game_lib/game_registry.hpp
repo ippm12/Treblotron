@@ -15,6 +15,7 @@
 #include <vector>
 
 class Game;
+namespace UI { struct Canvas; }
 typedef std::shared_ptr<Game> GamePtr;
 
 /** A single option within a game setting (e.g. "301", "501"). */
@@ -48,6 +49,11 @@ struct GameDescriptor
     // Optional menu art and short caption. Setup retains the full description.
     std::string coverPath;
     std::string caption;
+
+    // Games with special player requirements can replace the default roster checks.
+    std::function<std::string(const std::vector<size_t>&)> rosterError;
+    // Optional illustration beside the setup choices, in logical screen coordinates.
+    std::function<void(const UI::Canvas&,const std::vector<size_t>&,float,float,float,float)> preview;
 };
 
 /** Register a game descriptor. Call at startup before the menu is loaded. */

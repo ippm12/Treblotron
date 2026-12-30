@@ -40,7 +40,7 @@ to be good enough to get the right treble. The games are the point.
 
 ## The games
 
-[Open the home screen](docs/images/ui/home.png) to see the four games together.
+[Open the home screen](docs/images/ui/home.png) to see all five games together.
 Mint marks the active player or selection. When the turn bar turns amber,
 collect your darts. [View the interface gallery](docs/images/README.md#game-screens)
 for the scorecard, audio controls and more.
@@ -78,6 +78,82 @@ plus points-per-round for each player.
 </tr>
 </table>
 
+### Curling
+
+[Watch a draw around a guard and its replay](docs/images/ui/curling.mp4) or
+[see the setup options](docs/images/ui/curling-setup.png).
+
+<img src="docs/images/ui/curling.png" alt="The first dart sets a straight line left of the guard. The second dart can curl the blue stone back to the right." width="100%">
+
+Every stone starts at the bottom of the sheet. Throw two darts per stone.
+
+1. **Line and weight.** Throw left or right to move the starting stone
+   sideways. Every delivery starts parallel to the center line. The bull
+   aims at the button. The outer triple wire maps to the edge of the house
+   all the way around. Aim above triple 20 for a harder takeout or below
+   triple 3 for a shorter guard. The dashed line shows the initial path
+   before curl, trim or contact.
+2. **Curl and trim.** Throw left or right to bend the shot that way.
+   Farther from the vertical center strip means more curl. The strip
+   itself gives no spin. A high or low dart adds or removes up to 10%
+   of the original travel distance.
+3. **Sweep.** Hold **Space** or **controller A** while the stone slides.
+   Sweep early to carry a little farther, or late to hold the line.
+   Sweeping for the whole shot adds about 3% of travel and reduces curl.
+   Release to stop. First contact also stops the brooms.
+
+Try throwing dart one about two-thirds of the way from the bull toward
+triple 11, slightly above bull height. Throw dart two near the right edge
+at bull height. The stone starts straight up the left side, passes the
+center guard and curls back toward the button. Pick up after both darts. Picking up
+during the slide still lets the play finish. A marked miss, a dart beyond
+the double wire or collecting after only one dart forfeits that stone.
+
+**Singles** requires exactly two players. **Teams** requires exactly two
+nonempty teams with up to six players total. **Practice** ignores the
+roster, works with no players and saves scores under “Practice”.
+The default match is three ends of four deliveries per side. The side
+marked **Last stone** has the hammer and throws last.
+
+**First hammer** defaults to the second player or team. Pick either side
+by name, choose **Random**, or select [Draw to the button](docs/images/ui/curling-contest.png).
+Each side gets one two-dart delivery on clear ice. The closer stone wins the
+hammer. Ties (including two misses) trigger another pair of draws. The
+contest leaves match stones, points and team rotation untouched.
+
+The **Starting layout** preview shows the positions used for each end,
+including extra ends.
+The [standard opening](docs/images/ui/curling-opening.png) gives the first
+side a centre guard and the hammer side a stone at the back of the red
+ring. **Power play left** and **Power play right** move both stones to
+one side, opening the centre. These presets borrow the positions from
+mixed doubles. Positioned stones
+can score and do not use up deliveries. **Empty ice** starts with no
+stones and is the default for Practice. On the other practice layouts,
+try to beat the gold target stone.
+
+**Protected stones** is on by default in matches. On the first three
+deliveries of each end, you can move stones already in play. Removing
+any of them, even one of your own, restores the previous positions and
+forfeits that delivery. Takeouts are legal from delivery four onward.
+Switch protection off for unrestricted play. Practice always allows takeouts.
+
+**Ice speed** defaults to Normal. Slow ice gives more curl and softer hits.
+Fast ice plays straighter and transfers more speed on contact. A straight,
+unadjusted draw still maps the bull to the button at every speed.
+
+Stones touching the house can score. Only the side closest to the button
+scores, one point per stone closer than the other side's nearest. Teal rings
+mark counting stones. The other side gets the next hammer. A blank end
+leaves the hammer in place. A tied match goes to extra ends.
+
+The coloured distances show each side's nearest live stone, measured
+centre to centre in centimetres. The [shot trail](docs/images/ui/curling-result.png)
+stays until the next dart or end. Press **R** or **controller Y** after a
+delivery, before the next throw or on the final screen to [replay the shot](docs/images/ui/curling-replay.png).
+The silent replay includes brushing and impacts. Press the same button
+to exit early. A new first dart also resumes live play.
+
 ### Mini Golf
 
 <img src="docs/images/ui/minigolf.png" alt="Jamie lines up a shot on Sea Caves at Treble Beach, two over par" width="100%">
@@ -111,7 +187,7 @@ Circles mark birdies and squares mark bogeys. Double outlines mean two or
 more strokes under or over par. Par has no outline. An asterisk marks an
 unfinished score, which stays out of the totals until the hole is complete.
 
-Dartfleet, Cricket and Mini Golf have team modes, so an evening with six people
+Dartfleet, Curling, Cricket and Mini Golf have team modes, so an evening with six people
 does not turn into six separate scores. X01 is per player.
 
 In Cricket, set each player's team with left or right in Player Settings,
@@ -134,6 +210,7 @@ Tied scores share a rank.
 | X01 | Fewest darts in a winning leg and highest checkout, by starting score and in/out rules |
 | Cricket | Fewest darts to win, plus the winner's points in Standard mode |
 | Dartfleet | Fewest darts to win, by volley and fleet sizes |
+| Curling | Most points in one end, by mode, stones per side, starting layout, protection and ice speed |
 | Mini Golf | Lowest completed round by course, holes and rules, with individual hole records on the scorecard |
 
 Records save automatically in `config/high_scores.json` alongside board
@@ -163,6 +240,12 @@ visit in Double Out.
 everyone has closed a number, and different scoring sounds for Standard and
 Cut-throat. The **Pub Commentator** calls special darts and the crowd
 celebrates a win after pickup.
+
+**Curling** has a **Canadian Commentator** for draws, takeouts, sweeping,
+steals, blank ends and extra ends. The stone's glide fades as it slows.
+Brushing follows the sweep control and stops on contact. Listen for
+lighter taps and heavier granite hits. Announcer, sound effects and
+crowd reactions can each be switched off in Curling setup.
 
 **Dartfleet** uses a clunk for placement, sonar when a fleet is ready and a
 bell at turn changes. Water splashes at the point of impact and fades to
@@ -194,7 +277,8 @@ Shared interface cues live in `assets/audio/interface/`.
 
 Press **M**, controller **X** (west), or click **mark miss** once for a throw
 that left no dart on the board. X01 and Cricket award nothing, Dartfleet
-uses one shot, and Mini Golf counts a stroke without moving the ball.
+uses one shot, Curling forfeits the current stone, and Mini Golf counts a
+stroke without moving the ball.
 In Mini Golf, **?** and **!** marks spray from the ball on a manual miss
 or a detected shot outside double. A tracked outside-double dart
 already uses a throw. Only mark a miss when the throw hasn't been counted.

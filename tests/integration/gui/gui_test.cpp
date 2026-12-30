@@ -1,10 +1,12 @@
 // Exercise the actual game renderers with a deterministic set of scores.
 #include "../../../game_lib/game_manager_class.hpp"
 #include "games/main_menu.hpp"
+#include "game_lib/game_registry.hpp"
 #include "game_lib/palette.hpp"
 #include "frame/render_queue.hpp"
 #include "x01.hpp"
 #include "cricket.hpp"
+#include "curling.hpp"
 #include "dartfleet.hpp"
 #include "minigolf.hpp"
 #include "players/players.hpp"
@@ -56,19 +58,34 @@ int main(int argc, char**)
     auto menu = std::make_shared<MainMenu>();
     assert(gm.loadGame(menu) == STATUS_OK);
     capture(gm, "home", bench);
-    assert(menu->m_gameCount >= 4);
+    assert(menu->m_gameCount >= 5);
     assert(menu->m_logo != INVALID_IMAGE_ID);
     for(int i = 0; i < menu->m_gameCount; ++i)
         assert(menu->m_cards[i].cover != INVALID_IMAGE_ID);
     for(int i = 0; i < menu->m_gameCount; ++i)
     {
-        menu->m_cursorRow = i / menu->COLUMNS;
-        menu->m_cursorCol = i % menu->COLUMNS;
+        menu->m_cursorRow = i / menu->GAME_COLUMNS;
+        menu->m_cursorCol = i % menu->GAME_COLUMNS;
         menu->handleCardGridKey(SDLK_RETURN);
         assert(menu->m_state == MenuState::GameSettings);
         assert(menu->m_selectedGameIndex == static_cast<size_t>(i));
         const auto name = "setup-" + std::to_string(i);
         capture(gm, name.c_str(), false);
+        if(getRegisteredGames()[i].name == "Curling")
+        {
+            capture(gm, "curling-setup", false);
+            menu->m_settingsCursor = 3;
+            menu->onKeyDown(SDLK_RIGHT);
+            menu->onKeyDown(SDLK_RIGHT);
+            capture(gm,"curling-power",false);
+            menu->onKeyDown(SDLK_LEFT);
+            menu->onKeyDown(SDLK_LEFT);
+            menu->m_settingsCursor = 0;
+            menu->onKeyDown(SDLK_RIGHT);
+            capture(gm, "curling-teams", false);
+            menu->onKeyDown(SDLK_RIGHT);
+            capture(gm, "curling-practice", false);
+        }
         menu->onKeyDown(SDLK_ESCAPE);
         assert(menu->m_state == MenuState::CardGrid);
     }
@@ -90,6 +107,73 @@ int main(int argc, char**)
     menu->handleCardGridKey(SDLK_RETURN);
     assert(menu->m_state == MenuState::PlayerSettings);
     capture(gm, "players", false);
+
+    {
+        auto match = std::make_shared<Curling::Match>(Curling::Mode::Singles,3,4,Curling::Layout::Standard);
+        assert(gm.loadGame(match) == STATUS_OK);
+        capture(gm,"curling-opening",false);
+        match->end = 2;
+        match->sides[0].ends = {2};
+        match->sides[1].ends = {0};
+        match->sides[0].score = 2;
+        match->sides[0].used = match->sides[1].used = 3;
+        match->ice.stones = {{{-74, -98}, {}, 0, .9f}, {{-14,-6}, {}, 1, -.38f},
+                             {{85,50}, {}, 0, .45f}, {{-22,191}, {}, 1, 1.15f},
+                             {{143, -62}, {}, 0, .32f}, {{32,245}, {}, 1, -.64f}};
+        match->count = match->ice.count();
+        const bool frames = SDL_getenv("CURLING_CAPTURE") != nullptr;
+        bool impact = false;
+        for(int i=0;i<222;++i)
+        {
+            if(i == 26) match->onDartPositionCalculated(198,.42f);
+            if(i == 71) match->onDartPositionCalculated(0,.94f);
+            if(i == 93) match->onKeyDown(SDLK_SPACE);
+            if(i == 119) match->onKeyUp(SDLK_SPACE);
+            match->update(1.f/30);
+            if(i==16) capture(gm,"curling-line",false);
+            if(i==52) capture(gm,"curling",bench);
+            if(i==106)
+            {
+                assert(match->ice.sweeping);
+                capture(gm,"curling-sweep",bench);
+            }
+            if(!impact && !match->ice.bursts.empty())
+            {
+                capture(gm,"curling-impact",bench);
+                impact = true;
+            }
+            if(frames) capture(gm, ("curling-frame-" + std::to_string(i)).c_str(), false);
+        }
+        assert(impact && match->ice.contact && match->sheet && match->awaitingCollection());
+        capture(gm,"curling-result",false);
+        match->onKeyDown(SDLK_R);
+        match->onKeyUp(SDLK_R);
+        assert(match->replaying);
+        match->update(1.4f);
+        capture(gm,"curling-replay",bench);
+        match->onGamepadButton(SDL_GAMEPAD_BUTTON_NORTH,true);
+        assert(!match->replaying && match->awaitingCollection());
+        match->onDartsCollected();
+        match->update(.1f);
+        match->onMissedThrow();
+        match->onDartsCollected();
+        match->scheduled = 2;
+        match->update(2.3f);
+        match->update(.45f);
+        assert(match->phase == Curling::Match::Phase::Finished);
+        capture(gm,"curling-finish",false);
+        gm.unloadGame();
+        auto draw = std::make_shared<Curling::Match>(Curling::Mode::Singles,3,4,Curling::Layout::Standard,
+            GameAudioOptions{},Curling::Rules{Curling::Hammer::Draw});
+        assert(gm.loadGame(draw)==STATUS_OK);
+        draw->onDartPositionCalculated(90,.12f);
+        draw->onDartPositionCalculated(0,0);
+        draw->onDartsCollected();
+        for(int i=0;i<70;++i) draw->update(.1f);
+        assert(draw->contest && draw->active==1);
+        capture(gm,"curling-contest",false);
+        gm.unloadGame();
+    }
 
     auto fleet = std::make_shared<DartfleetGame>(false,FleetSize::Default,FleetSize::Default,VolleySize::Three);
     assert(gm.loadGame(fleet) == STATUS_OK);

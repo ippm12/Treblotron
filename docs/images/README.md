@@ -48,6 +48,7 @@ stay with the intermediate assets under `build/figassets/` by default.
 | X01 | [Remaining score and visit](ui/x01.png) | [Collect darts](ui/collect.png) |
 | Cricket | [Marks and points](ui/cricket.png) | [Chalk animation](ui/cricket.mp4) · [Cut-throat scoring](ui/cricket-cut.png) · [Game setup](ui/cricket-setup.png) |
 | Dartfleet | [Battle radar](ui/dartfleet.png) | [Splash, hit and sinking animation](ui/dartfleet.mp4) · [Fleet placement](ui/placement.png) · [Final radar](ui/fleet-victory.png) |
+| Curling | [Standard opening and aiming rings](ui/curling-opening.png) | [Straight shot preview](ui/curling.png) · [Delivery animation](ui/curling.mp4) · [Sweeping](ui/curling-sweep.png) · [Final score](ui/curling-finish.png) · [Game setup](ui/curling-setup.png) |
 | Mini Golf | [Treble Beach](ui/minigolf.png) | [Live records](ui/scorecard.png) · [Final scorecard](ui/scorecard-final.png) |
 
 The [player list](ui/players.png), [audio controls](ui/settings.png),
@@ -60,6 +61,12 @@ Run `python tests/run.py integration/gui --render` to capture the UI in
 The high scores example comes from
 `python tests/run.py integration/high_scores` in the adjacent `high_scores/`
 directory. Both use isolated test data.
+
+The Curling clip shows a draw around the standard centre guard with in-game
+audio, followed by the silent replay. See the [hammer contest](ui/curling-contest.png),
+[shot trail](ui/curling-result.png) and [replay measurements](ui/curling-replay.png).
+Set `CURLING_CAPTURE=1` for a separate 222-frame contact sequence at
+30 fps during the GUI test.
 
 Set `CRICKET_CAPTURE=1` for the 30 fps Cricket sequence. The clip uses
 the game's existing chalk sounds and commentary. Watch the single and

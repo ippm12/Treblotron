@@ -33,7 +33,8 @@ constexpr Measure measures[] = {
     {Metric::CricketPoints, "cricket.points", "Cricket   /   Most points", "POINTS", false},
     {Metric::FleetDarts, "dartfleet.darts", "Dartfleet   /   Fewest darts to win", "DARTS", true},
     {Metric::GolfStrokes, "minigolf.strokes", "Mini Golf   /   Lowest round", "STROKES", true},
-    {Metric::GolfHole, "minigolf.hole", "Mini Golf   /   Best hole", "STROKES", true}
+    {Metric::GolfHole, "minigolf.hole", "Mini Golf   /   Best hole", "STROKES", true},
+    {Metric::CurlingEnd, "curling.end", "Curling   /   Best end", "POINTS", false}
 };
 
 const Measure& measure(Metric metric)
