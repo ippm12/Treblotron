@@ -3,6 +3,7 @@
 #include "minigolf.hpp"
 #include "x01.hpp"
 #include "games/main_menu.hpp"
+#include "game_lib/palette.hpp"
 #include "game_lib/high_scores.hpp"
 #include "players/players.hpp"
 #include "frame/render_queue.hpp"
@@ -140,11 +141,11 @@ static void reload()
                                    [](const MenuCard& c) { return c.type == CardType::HighScores; });
     assert(card != menu.m_cards.end());
     const int index = static_cast<int>(card - menu.m_cards.begin());
-    menu.m_cursorCol = index / 2;
-    menu.m_cursorRow = index % 2;
+    menu.m_cursorCol = (index - menu.m_gameCount) % menu.COLUMNS;
+    menu.m_cursorRow = menu.gameRows() + (index - menu.m_gameCount) / menu.COLUMNS;
     menu.onKeyDown(SDLK_RETURN);
     assert(menu.m_state == MenuState::HighScores && menu.m_boards.size() == 7);
-    renderQueueClearFrame(frame, 40, 40, 40);
+    renderQueueClearFrame(frame, Palette::BG.r, Palette::BG.g, Palette::BG.b);
     menu.render();
     assert(renderQueueSortByLayer(frame) == STATUS_OK && renderQueueDrawFlush(frame) == STATUS_OK);
     auto* image = SDL_RenderReadPixels(getFrameRenderer(frame), nullptr);

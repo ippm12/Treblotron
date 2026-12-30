@@ -1,5 +1,4 @@
 from pathlib import Path
-import shutil
 
 NAME = 'integration/high_scores'
 
@@ -7,8 +6,7 @@ NAME = 'integration/high_scores'
 def run(context, render=False):
     exe, output = context.executable(NAME, [Path(__file__).with_name('high_scores_test.cpp')],
                                      private_access=True, fonts=True)
-    for directory in ('assets/games/minigolf/courses', 'assets/images/kenney_input-prompts_1.4.1'):
-        shutil.copytree(context.build / 'bin' / directory, output / directory, dirs_exist_ok=True)
+    context.menu_assets(output)
     scores = output / 'config/high_scores.json'
     scores.unlink(missing_ok=True)
     print(context.run(exe, output, 'play', render=True).stdout, end='')

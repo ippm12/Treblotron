@@ -40,10 +40,15 @@ to be good enough to get the right treble. The games are the point.
 
 ## The games
 
+[Open the home screen](docs/images/ui/home.png) to see the four games together.
+Mint marks the active player or selection. When the turn bar turns amber,
+collect your darts. [View the interface gallery](docs/images/README.md#game-screens)
+for the scorecard, audio controls and more.
+
 <table>
 <tr>
 <td width="33%" valign="top">
-<img src="docs/images/game-dartfleet.png" alt="Dartfleet: two dartboards side by side, one showing a four-segment ship in orange, the other showing purple X marks where shots have missed" width="100%">
+<img src="docs/images/ui/dartfleet.png" alt="Dartfleet with two radar boards, hit counts and one ship sunk" width="100%">
 
 ### Dartfleet
 Hide a fleet on the board and sink your opponent's. Every dart is a shot.
@@ -51,7 +56,7 @@ Teams up to 3-a-side, and you can change the ship sizes.
 
 </td>
 <td width="33%" valign="top">
-<img src="docs/images/game-x01.png" alt="X01: a dartboard with two hit markers, a running score of 384 with the sequence 422 to 402 to 384, and a four-player scoreboard with points-per-round figures" width="100%">
+<img src="docs/images/ui/x01.png" alt="Morgan has scored 79 in two darts and needs 102 to finish the leg" width="100%">
 
 ### X01
 301 through 901, with double-in and double-out. The one everybody knows,
@@ -59,7 +64,7 @@ plus points-per-round for each player.
 
 </td>
 <td width="33%" valign="top">
-<img src="docs/images/game-cricket.png" alt="Cricket: a marks grid for three teams showing hits on 20, 19, 18 and 17, beside a dartboard with two segments highlighted" width="100%">
+<img src="docs/images/ui/cricket.png" alt="Four players in Cricket with marks on the left and point totals on the right" width="100%">
 
 ### Cricket
 15s through bullseye, marks and points. Up to three teams.
@@ -70,7 +75,7 @@ plus points-per-round for each player.
 
 ### Mini Golf
 
-<img src="docs/images/game-minigolf.png" alt="Mini Golf: four players on Sandstone Bend, a desert course with sand traps, walls, numbered aiming guides and a ball trail beside the scoreboard" width="100%">
+<img src="docs/images/ui/minigolf.png" alt="Jamie lines up a shot on Sea Caves at Treble Beach, two over par" width="100%">
 
 Each dart sets a putt's direction and power. Beyond the outer double wire,
 the ball travels at full power with a random deviation of up to 45° either

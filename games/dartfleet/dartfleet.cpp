@@ -6,6 +6,7 @@
 
 #include "dartfleet.hpp"
 #include "game_lib/high_scores.hpp"
+#include "game_lib/ui.hpp"
 #include "dart/dart_board_geometry.hpp"
 #include "frame/render_queue.hpp"
 #include "game_lib/game_manager.hpp"
@@ -45,7 +46,6 @@ static constexpr float BOARD_RIGHT_X   = 1400.0f;
 static constexpr float BOARDS_Y        = 480.0f;
 static constexpr float BOARD_PIXEL_R   = DartBoardGeometry::BASE_RADIUS * BOARDS_SCALE;
 
-static constexpr float TOP_STRIP_Y     = 30.0f;
 static constexpr float HINTS_Y         = 820.0f;
 
 // Cell side length per FleetSize: Small / Default / Large.
@@ -443,8 +443,8 @@ void DartfleetGame::render()
     if(m_phase == DartfleetPhase::PlacementTeam0 || m_phase == DartfleetPhase::PlacementTeam1)
     {
         uint8_t placingTeam = (m_phase == DartfleetPhase::PlacementTeam0) ? 0 : 1;
-        if(placingTeam == 0) m_boardLeft.enqueueRender(fid);
-        else                 m_boardRight.enqueueRender(fid);
+        if(placingTeam == 0) m_boardLeft.enqueueRender(fid, true);
+        else                 m_boardRight.enqueueRender(fid, true);
 
         renderTopStrip();
         renderBoardOverlays(placingTeam, /*revealUnsunkShips*/ true, /*playPhase*/ false);
@@ -465,9 +465,16 @@ void DartfleetGame::render()
         return;
     }
 
+    if(m_phase == DartfleetPhase::GameOver)
+    {
+        renderGameOver();
+        renderGameOverHints();
+        return;
+    }
+
     // From FirstTeamReveal onward, both boards are visible (radar mode).
-    m_boardLeft.enqueueRender(fid);
-    m_boardRight.enqueueRender(fid);
+    m_boardLeft.enqueueRender(fid, true);
+    m_boardRight.enqueueRender(fid, true);
 
     renderTopStrip();
     renderBoardOverlays(0, /*revealUnsunkShips*/ false, /*playPhase*/ true);
@@ -489,11 +496,6 @@ void DartfleetGame::render()
         renderShipSunkBanner();
     }
 
-    if(m_phase == DartfleetPhase::GameOver)
-    {
-        renderGameOver();
-        renderGameOverHints();
-    }
 }
 
 
@@ -1058,101 +1060,52 @@ const std::string& DartfleetGame::teamName(uint8_t teamIdx) const
 
 void DartfleetGame::renderTopStrip()
 {
-    FrameID fid = getFrameId();
-
-    // Backdrop band
-    auto bg = std::make_shared<RenderShape>();
-    bg->m_type   = ShapeType::Box;
-    bg->m_color  = { 18, 18, 26 };
-    bg->m_x      = 0.0f;
-    bg->m_y      = 0.0f;
-    bg->m_z      = Z_TOP_STRIP;
-    bg->m_width  = 1920.0f;
-    bg->m_height = 140.0f;
-    renderQueueAdd(fid, bg);
-
-    bool showLeft  = true;
-    bool showRight = true;
-    bool team0Active = false;
-    bool team1Active = false;
-
-    if(m_phase == DartfleetPhase::PlacementTeam0) { showRight = false; team0Active = true; }
-    if(m_phase == DartfleetPhase::PlacementTeam1) { showLeft  = false; team1Active = true; }
-    if(m_phase == DartfleetPhase::PlayerTurn || m_phase == DartfleetPhase::FirstTeamReveal)
+    const UI::Canvas ui{getFrameId(), m_fontId, Z_TOP_STRIP};
+    const UI::Canvas large{getFrameId(), m_largeFontId, Z_TOP_STRIP};
+    const bool placing = m_phase == DartfleetPhase::PlacementTeam0 || m_phase == DartfleetPhase::PlacementTeam1;
+    const int active = placing ? placingTeamFromPhase(m_phase) : m_attackingTeam;
+    ui.box(0, 0, 1920, 136, Palette::BG_PANEL);
+    large.text("Dartfleet", 960, 55, 380, .54f, Palette::TEXT, UI::Align::Center);
+    ui.text(placing ? "FLEET SETUP" : "BATTLE RADAR", 960, 105, 360, .9f, Palette::SELECT, UI::Align::Center);
+    for(int i = 0; i < 2; ++i)
     {
-        team0Active = (m_attackingTeam == 0);
-        team1Active = (m_attackingTeam == 1);
+        if(placing && active != i) continue;
+        const float cx = boardCenterX(i);
+        const bool current = active == i;
+        large.text(m_teamNames[i], cx, 54, 447, .55f, current ? Palette::SELECT : Palette::TEXT, UI::Align::Center);
+        ui.text(placing ? "Placing ships" : current ? "Attacking" : "Defending",
+                cx, 104, 395, .97f, Palette::TEXT_DIM, UI::Align::Center);
+        if(placing) continue;
+        int sunk = 0, hits = 0;
+        for(const auto& ship : m_teams[1-i].ships)
+        {
+            if(ship.sunk) ++sunk;
+            for(const auto& cell : ship.cells) if(cell.hit) ++hits;
+        }
+        const float x = cx - 270;
+        ui.text("HITS", x, 824, 105, .86f, Palette::TEXT_DIM);
+        ui.text(std::to_string(hits) + " / 9", x + 75, 824, 105, 1.1f);
+        ui.text("SHIPS SUNK", x + 245, 824, 160, .86f, Palette::TEXT_DIM);
+        ui.text(std::to_string(sunk) + " / 3", x + 405, 824, 130, 1.1f, Palette::WARNING);
     }
-
-    auto drawName = [&](const std::string& name, float xCenter, Color c, bool active) {
-        TTF_Font* font = getFont(m_largeFontId);
-        int w = 0, h = 0;
-        if(font) TTF_GetStringSize(font, name.c_str(), 0, &w, &h);
-        float scale = 0.55f;
-
-        auto txt = std::make_shared<RenderText>();
-        txt->m_text     = name;
-        txt->m_color    = active ? c : Color{ 110, 110, 120 };
-        txt->m_fontId   = m_largeFontId;
-        txt->m_rotation = 0.0f;
-        txt->m_scaleX   = scale;
-        txt->m_scaleY   = scale;
-        txt->m_x        = xCenter - static_cast<float>(w) * scale * 0.5f;
-        txt->m_y        = TOP_STRIP_Y;
-        txt->m_z        = Z_TOP_STRIP + 1;
-        renderQueueAdd(fid, txt);
-    };
-
-    if(showLeft)  drawName(m_teamNames[0], BOARD_LEFT_X,  COLOR_TEAM0, team0Active);
-    if(showRight) drawName(m_teamNames[1], BOARD_RIGHT_X, COLOR_TEAM1, team1Active);
-
-    // Phase / status banner in the middle
-    std::string banner;
-    Color bannerColor = COLOR_WHITE;
-    switch(m_phase)
+    if(placing)
     {
-        case DartfleetPhase::PlacementTeam0:
-        case DartfleetPhase::PlacementTeam1:
-            banner = "Place your fleet — confirm each ship, then finish to lock in";
-            bannerColor = COLOR_DIM;
-            break;
-        case DartfleetPhase::ConfigError:
-        case DartfleetPhase::NoPeekIntro:
-        case DartfleetPhase::NoPeekMidway:
-            banner = "";
-            break;
-        case DartfleetPhase::FirstTeamReveal:
-            banner = teamName(m_attackingTeam) + " fires first!";
-            bannerColor = (m_attackingTeam == 0) ? COLOR_TEAM0 : COLOR_TEAM1;
-            break;
-        case DartfleetPhase::PlayerTurn:
-            banner = teamName(m_attackingTeam) + " — fire!";
-            bannerColor = (m_attackingTeam == 0) ? COLOR_TEAM0 : COLOR_TEAM1;
-            break;
-        case DartfleetPhase::GameOver:
-            banner = "";
-            break;
-    }
-    if(!banner.empty())
-    {
-        TTF_Font* font = getFont(m_fontId);
-        int w = 0, h = 0;
-        if(font) TTF_GetStringSize(font, banner.c_str(), 0, &w, &h);
-
-        auto txt = std::make_shared<RenderText>();
-        txt->m_text     = banner;
-        txt->m_color    = bannerColor;
-        txt->m_fontId   = m_fontId;
-        txt->m_rotation = 0.0f;
-        txt->m_scaleX   = 1.0f;
-        txt->m_scaleY   = 1.0f;
-        txt->m_x        = 960.0f - static_cast<float>(w) * 0.5f;
-        txt->m_y        = 90.0f;
-        txt->m_z        = Z_TOP_STRIP + 1;
-        renderQueueAdd(fid, txt);
+        const float x = boardCenterX(1-active) - 300;
+        ui.text("YOUR FLEET", x, 246, 550, 1, Palette::SELECT);
+        for(int i = 0; i < NUM_SHIPS; ++i)
+        {
+            const float y = 293 + i * 101;
+            const bool selected = i == m_activeShipIdx;
+            ui.row(x, y, 600, 88, selected);
+            for(int j = 0; j < SHIP_SIZES[i]; ++j)
+                ui.box(x + 28 + 48*j, y + 26, 38, 36, i < m_activeShipIdx ? Palette::CONFIRM : Palette::TEXT_DIM);
+            ui.text(i < m_activeShipIdx ? "Placed" : selected ? "Positioning" : "Waiting",
+                    x + 565, y + 44, 280, 1.05f, Palette::TEXT, UI::Align::Right);
+        }
+        ui.text(m_activeShipIdx == NUM_SHIPS ? "Finish placement to lock in your fleet." :
+                "Confirm each ship inside the double ring.", x, 660, 615, .98f, Palette::TEXT_DIM);
     }
 }
-
 
 // ============================================================================
 // Rendering — board overlays (ships, hits, misses)
@@ -1336,9 +1289,9 @@ void DartfleetGame::renderSunkShip(const DartfleetShip& s, float xShift)
 void DartfleetGame::renderActiveSideHighlight()
 {
     FrameID fid = getFrameId();
-    Color   c   = (m_attackingTeam == 0) ? COLOR_TEAM0 : COLOR_TEAM1;
+    Color   c   = Palette::SELECT;
 
-    constexpr float BAR_W   = 14.0f;
+    constexpr float BAR_W   = 8.0f;
     constexpr float TOP_Y   = 0.0f;
     constexpr float BOTTOM  = 920.0f;  // stop just above the status bar at y=930
     float           barX    = (m_attackingTeam == 0) ? 0.0f : 1920.0f - BAR_W;
@@ -1418,10 +1371,10 @@ void DartfleetGame::renderNoPeekOverlay(uint8_t teamLeavingIdx)
 {
     FrameID fid = getFrameId();
 
-    // Full-screen black panel
+    // Hide both boards during handoff.
     auto bg = std::make_shared<RenderShape>();
     bg->m_type   = ShapeType::Box;
-    bg->m_color  = { 0, 0, 0 };
+    bg->m_color  = Palette::BG;
     bg->m_x      = 0.0f;
     bg->m_y      = 0.0f;
     bg->m_z      = Z_NO_PEEK;
@@ -1471,7 +1424,7 @@ void DartfleetGame::renderConfigError()
 
     auto bg = std::make_shared<RenderShape>();
     bg->m_type   = ShapeType::Box;
-    bg->m_color  = { 0, 0, 0 };
+    bg->m_color  = Palette::BG;
     bg->m_x      = 0.0f;
     bg->m_y      = 0.0f;
     bg->m_z      = Z_NO_PEEK;

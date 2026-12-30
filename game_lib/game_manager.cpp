@@ -14,6 +14,7 @@
 #include "frame/frame.hpp"
 #include "frame/render_queue.hpp"
 #include "game_lib/game_helpers.hpp"
+#include "game_lib/ui.hpp"
 #include "game_lib/sound_player.hpp"
 #include "game_lib/game_manager.hpp"
 #include "game_lib/components/render_shape.hpp"
@@ -583,8 +584,8 @@ void GameManager::tick()
     {
         if(!m_paused) m_currentGame->update(deltaTime);
 
-        renderQueueClearFrame(m_frameId, 40, 40, 40);
-        m_currentGame->render();
+        renderQueueClearFrame(m_frameId, Palette::BG.r, Palette::BG.g, Palette::BG.b);
+        if(!m_paused && !m_settingsOpen) m_currentGame->render();
 
         renderLinkIndicator();
 
@@ -743,124 +744,23 @@ void GameManager::renderPauseMenu()
     const std::string captureResult = consumeVisionCaptureResult();
     if(!captureResult.empty()) m_pauseStatus = captureResult;
 
-    // Dark overlay
-    auto overlay = std::make_shared<RenderShape>();
-    overlay->m_type   = ShapeType::Box;
-    overlay->m_color  = {20, 20, 20};
-    overlay->m_x      = 0.0f;
-    overlay->m_y      = 0.0f;
-    overlay->m_z      = PAUSE_OVERLAY_Z;
-    overlay->m_width  = 1920.0f;
-    overlay->m_height = 1080.0f;
-    renderQueueAdd(m_frameId, overlay);
-
-    // Center panel
-    bool hasRestart = (m_gameFactory != nullptr);
-    auto options = buildPauseOptions(hasRestart,m_currentGame);
-    uint8_t optionCount = static_cast<uint8_t>(options.size());
-    if(m_pauseCursor>=optionCount) m_pauseCursor=0;
-    float panelW = 600.0f;
-    float rowH   = 75.0f;
-    float statusH = m_pauseStatus.empty() ? 0.0f : 50.0f;
-    float panelH = 120.0f + optionCount * rowH + 30.0f + statusH;
-    float panelX = (1920.0f - panelW) * 0.5f;
-    float panelY = (1080.0f - panelH) * 0.5f;
-
-    auto panel = std::make_shared<RenderShape>();
-    panel->m_type   = ShapeType::Box;
-    panel->m_color  = {50, 50, 55};
-    panel->m_x      = panelX;
-    panel->m_y      = panelY;
-    panel->m_z      = PAUSE_OVERLAY_Z + 1;
-    panel->m_width  = panelW;
-    panel->m_height = panelH;
-    renderQueueAdd(m_frameId, panel);
-
-    // Title
-    TTF_Font* barFont = getFont(m_barFontId);
-    const char* title = "Paused";
-    int titleW = 0, titleH = 0;
-    if(barFont)
+    const auto options = buildPauseOptions(m_gameFactory != nullptr, m_currentGame);
+    if(m_pauseCursor >= options.size()) m_pauseCursor = 0;
+    const float h = 150 + 75 * options.size() + (m_pauseStatus.empty() ? 0 : 50);
+    const float y = (1080 - h) / 2;
+    const UI::Canvas ui{m_frameId, m_pauseFontId, PAUSE_OVERLAY_Z};
+    ui.box(620, y, 680, h, Palette::BG_PANEL);
+    ui.box(620, y, 680, 6, Palette::SELECT);
+    ui.text("Paused", 680, y + 63, 330, 1.22f);
+    ui.text(m_currentGame->getName(), 1240, y + 63, 220, .72f, Palette::SELECT, UI::Align::Right);
+    for(size_t i = 0; i < options.size(); ++i)
     {
-        TTF_GetStringSize(barFont, title, 0, &titleW, &titleH);
+        const float top = y + 120 + i * 75;
+        const bool selected = i == m_pauseCursor;
+        ui.row(680, top, 560, 66, selected);
+        ui.text(options[i].label, 704, top + 33, 516, .85f, selected ? Palette::TEXT : Palette::TEXT_DIM);
     }
-
-    auto titleText = std::make_shared<RenderText>();
-    titleText->m_text     = title;
-    titleText->m_color    = {200, 200, 200};
-    titleText->m_fontId   = m_barFontId;
-    titleText->m_rotation = 0.0f;
-    titleText->m_scaleX   = 1.0f;
-    titleText->m_scaleY   = 1.0f;
-    titleText->m_x        = panelX + (panelW - titleW) * 0.5f;
-    titleText->m_y        = panelY + 30.0f;
-    titleText->m_z        = PAUSE_OVERLAY_Z + 2;
-    renderQueueAdd(m_frameId, titleText);
-
-    float optRowW = 560.0f;
-    float optStartY = panelY + 120.0f;
-    FontID optFontId = (m_pauseFontId != INVALID_FONT_ID) ? m_pauseFontId : m_barFontId;
-    TTF_Font* optFont = getFont(optFontId);
-
-    for(uint8_t i = 0; i < optionCount; i++)
-    {
-        float rowY = optStartY + i * rowH;
-        bool isSelected = (i == m_pauseCursor);
-        float rowX = panelX + (panelW - optRowW) * 0.5f;
-
-        if(isSelected)
-        {
-            auto bg = std::make_shared<RenderShape>();
-            bg->m_type   = ShapeType::Box;
-            bg->m_color  = {70, 70, 120};
-            bg->m_x      = rowX;
-            bg->m_y      = rowY;
-            bg->m_z      = PAUSE_OVERLAY_Z + 2;
-            bg->m_width  = optRowW;
-            bg->m_height = rowH - 9.0f;
-            renderQueueAdd(m_frameId, bg);
-        }
-
-        int optW = 0, optH = 0;
-        if(optFont)
-        {
-            TTF_GetStringSize(optFont, options[i].label.c_str(), 0, &optW, &optH);
-        }
-
-        auto optText = std::make_shared<RenderText>();
-        optText->m_text     = options[i].label;
-        optText->m_color    = isSelected ? Color{255, 255, 255} : Color{160, 160, 170};
-        optText->m_fontId   = optFontId;
-        optText->m_rotation = 0.0f;
-        optText->m_scaleX   = 1.0f;
-        optText->m_scaleY   = 1.0f;
-        optText->m_x        = rowX + (optRowW - optW) * 0.5f;
-        optText->m_y        = rowY + (rowH - 9.0f - optH) * 0.5f;
-        optText->m_z        = PAUSE_OVERLAY_Z + 3;
-        renderQueueAdd(m_frameId, optText);
-    }
-
-    // Transient status line (e.g. after a Save Capture action)
-    if(!m_pauseStatus.empty())
-    {
-        int statusW = 0, statusH2 = 0;
-        if(optFont)
-        {
-            TTF_GetStringSize(optFont, m_pauseStatus.c_str(), 0, &statusW, &statusH2);
-        }
-
-        auto statusText = std::make_shared<RenderText>();
-        statusText->m_text     = m_pauseStatus;
-        statusText->m_color    = {200, 220, 200};
-        statusText->m_fontId   = optFontId;
-        statusText->m_rotation = 0.0f;
-        statusText->m_scaleX   = 1.0f;
-        statusText->m_scaleY   = 1.0f;
-        statusText->m_x        = panelX + (panelW - statusW) * 0.5f;
-        statusText->m_y        = optStartY + optionCount * rowH + 10.0f;
-        statusText->m_z        = PAUSE_OVERLAY_Z + 3;
-        renderQueueAdd(m_frameId, statusText);
-    }
+    ui.text(m_pauseStatus, 680, y + h - 39, 560, .68f, Palette::WARNING);
 }
 
 
@@ -870,17 +770,7 @@ void GameManager::renderPauseMenu()
 
 // Published in GameLayout so games can keep their own content clear of the bar.
 static constexpr float    BAR_Y       = GameLayout::BAR_Y;
-static constexpr float    BAR_HEIGHT  = GameLayout::BAR_HEIGHT;
-static constexpr float    BAR_WIDTH   = 1920.0f;
-static constexpr uint32_t BAR_Z       = UINT32_MAX - 10;
-static constexpr float    BAR_TEXT_Y  = BAR_Y + 45.0f;
-static constexpr float    BAR_PAD_X   = 30.0f;
-static constexpr float    DART_CIRCLE_DIAMETER = 53.0f;
-static constexpr float    DART_CIRCLE_SPACING  = 78.0f;
-static constexpr float    DART_CIRCLE_GAP      = 60.0f;  // Gap between name text and first dart circle
-static constexpr float    DART_CIRCLE_Y        = BAR_Y + BAR_HEIGHT * 0.5f;
-static constexpr size_t   MAX_PLAYER_NAME_DISPLAY = 12;  // Max characters to display for player name
-
+static constexpr uint32_t BAR_Z = UINT32_MAX - 10;
 
 bool GameManager::markMiss()
 {
@@ -892,143 +782,41 @@ bool GameManager::markMiss()
 
 void GameManager::enqueueBar(const GameBarInfo& info)
 {
-    // Bar background
-    auto bg = std::make_shared<RenderShape>();
-    bg->m_type   = ShapeType::Box;
-    bg->m_color  = {30, 30, 30};
-    bg->m_x      = 0.0f;
-    bg->m_y      = BAR_Y;
-    bg->m_z      = BAR_Z;
-    bg->m_width  = BAR_WIDTH;
-    bg->m_height = BAR_HEIGHT;
-    renderQueueAdd(m_frameId, bg);
-
-    if(info.state == GameState::PlayerTurn)
+    if(!m_currentGame) return;
+    const UI::Canvas ui{m_frameId, m_pauseFontId, BAR_Z};
+    const UI::Canvas large{m_frameId, m_barFontId, BAR_Z};
+    if(info.state != GameState::Blank)
     {
-        // Player name (left), truncated with "..." if too long
-        std::string displayName = info.playerName;
-        if(displayName.length() > MAX_PLAYER_NAME_DISPLAY)
+        const bool collect = info.state == GameState::CollectDarts;
+        const Color accent = collect ? Palette::WARNING : Palette::SELECT;
+        ui.box(0, BAR_Y, 1920, GameLayout::BAR_HEIGHT, Palette::BG_PANEL);
+        ui.box(0, BAR_Y, 1920, 3, accent);
+        ui.text(collect ? "VISIT COMPLETE" : "NOW PLAYING", 48, 972, 600, .6f, accent);
+        large.text(info.playerName, 48, 1030, 690, .86f);
+        if(!collect)
         {
-            displayName = displayName.substr(0, MAX_PLAYER_NAME_DISPLAY - 3) + "...";
+            const int darts = info.throwsRemaining;
+            ui.text(std::to_string(darts) + (darts == 1 ? " DART LEFT" : " DARTS LEFT"),
+                    960, 972, 280, .6f, Palette::TEXT_DIM, UI::Align::Center);
+            const int slots = std::max(3, darts);
+            const float step = 255.f / slots;
+            for(int i = 0; i < slots; ++i)
+                ui.box(838 + i * step, 1015, step - 11, 24, i < darts ? accent : Palette::LINE);
         }
-
-        auto name = std::make_shared<RenderText>();
-        name->m_text     = displayName;
-        name->m_color    = {255, 255, 255};
-        name->m_fontId   = m_barFontId;
-        name->m_rotation = 0.0f;
-        name->m_scaleX   = 1.0f;
-        name->m_scaleY   = 1.0f;
-        name->m_x        = BAR_PAD_X;
-        name->m_y        = BAR_TEXT_Y;
-        name->m_z        = BAR_Z + 1;
-        renderQueueAdd(m_frameId, name);
-
-        // Measure the rendered name width to position dart circles after it
-        float nameEndX = BAR_PAD_X;
-        TTF_Font* barFont = getFont(m_barFontId);
-        if(barFont)
-        {
-            int textW = 0;
-            int textH = 0;
-            TTF_GetStringSize(barFont, displayName.c_str(), 0, &textW, &textH);
-            nameEndX += static_cast<float>(textW);
-        }
-
-        // Dart circles (filled, one per remaining throw, clamped to 0-3)
-        uint8_t throwsToShow = info.throwsRemaining > 3 ? 3 : info.throwsRemaining;
-        float dartStartX = nameEndX + DART_CIRCLE_GAP;
-        for(uint8_t i = 0; i < throwsToShow; i++)
-        {
-            auto circle = std::make_shared<RenderShape>();
-            circle->m_type  = ShapeType::Circle;
-            circle->m_color = {255, 255, 255};
-            circle->m_x     = dartStartX + i * DART_CIRCLE_SPACING;
-            circle->m_y     = DART_CIRCLE_Y;
-            circle->m_z     = BAR_Z + 1;
-            circle->m_width = DART_CIRCLE_DIAMETER;
-            renderQueueAdd(m_frameId, circle);
-        }
-
-        // Status text (right)
-        if(!info.statusText.empty())
-        {
-            auto status = std::make_shared<RenderText>();
-            status->m_text     = info.statusText;
-            status->m_color    = {255, 255, 255};
-            status->m_fontId   = m_barFontId;
-            status->m_rotation = 0.0f;
-            status->m_scaleX   = 1.0f;
-            status->m_scaleY   = 1.0f;
-            status->m_x        = BAR_WIDTH - BAR_PAD_X - info.statusText.length() * 33.0f;
-            status->m_y        = BAR_TEXT_Y;
-            status->m_z        = BAR_Z + 1;
-            renderQueueAdd(m_frameId, status);
-        }
+        large.text(info.statusText, 1872, 1005, 735, .75f, accent, UI::Align::Right);
     }
-    else if(info.state == GameState::CollectDarts)
+    if(m_pauseFontId == INVALID_FONT_ID) return;
+    if(m_currentGame->canMarkMiss())
     {
-        // Player name (left)
-        std::string displayName = info.playerName;
-        if(displayName.length() > MAX_PLAYER_NAME_DISPLAY)
-        {
-            displayName = displayName.substr(0, MAX_PLAYER_NAME_DISPLAY - 3) + "...";
-        }
-
-        auto name = std::make_shared<RenderText>();
-        name->m_text     = displayName;
-        name->m_color    = {255, 255, 255};
-        name->m_fontId   = m_barFontId;
-        name->m_rotation = 0.0f;
-        name->m_scaleX   = 1.0f;
-        name->m_scaleY   = 1.0f;
-        name->m_x        = BAR_PAD_X;
-        name->m_y        = BAR_TEXT_Y;
-        name->m_z        = BAR_Z + 1;
-        renderQueueAdd(m_frameId, name);
-
-        // Status text (right)
-        if(!info.statusText.empty())
-        {
-            auto status = std::make_shared<RenderText>();
-            status->m_text     = info.statusText;
-            status->m_color    = {255, 220, 50};
-            status->m_fontId   = m_barFontId;
-            status->m_rotation = 0.0f;
-            status->m_scaleX   = 1.0f;
-            status->m_scaleY   = 1.0f;
-            status->m_x        = BAR_WIDTH - BAR_PAD_X - info.statusText.length() * 33.0f;
-            status->m_y        = BAR_TEXT_Y;
-            status->m_z        = BAR_Z + 1;
-            renderQueueAdd(m_frameId, status);
-        }
-    }
-    // Blank: background only
-
-    if(m_currentGame && m_pauseFontId != INVALID_FONT_ID && m_currentGame->canMarkMiss())
-    {
-        auto button = std::make_shared<RenderShape>();
-        button->m_type = ShapeType::Box;
-        button->m_color = {30, 30, 30};
-        button->m_x = MISS_X;
-        button->m_y = MISS_Y;
-        button->m_width = MISS_W;
-        button->m_height = MISS_H;
-        button->m_z = BAR_Z;
-        renderQueueAdd(m_frameId, button);
+        ui.box(MISS_X, MISS_Y, MISS_W, MISS_H, Palette::BG_RAISED);
         m_inputHints.render(m_frameId, m_pauseFontId, MISS_X + 6, MISS_Y, BAR_Z, {
             {SDLK_M, SDL_GAMEPAD_BUTTON_WEST, "mark miss"}
         });
     }
-
-    // Pause hint (shown for all pauseable games, regardless of state)
-    if(m_currentGame && m_currentGame->isPauseable() && m_pauseFontId != INVALID_FONT_ID)
-    {
-        m_inputHints.render(m_frameId, m_pauseFontId, BAR_WIDTH - 225.0f,
-                            BAR_Y - 60.0f, BAR_Z, {
+    if(m_currentGame->isPauseable())
+        m_inputHints.render(m_frameId, m_pauseFontId, 1695, BAR_Y - 60, BAR_Z, {
             {SDLK_ESCAPE, SDL_GAMEPAD_BUTTON_START, "pause"}
         });
-    }
 }
 
 

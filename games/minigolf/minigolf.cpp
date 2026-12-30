@@ -8,6 +8,7 @@
 #include "dart/dart_board_geometry.hpp"
 
 #include "game_lib/game_helpers.hpp"
+#include "game_lib/ui.hpp"
 #include "game_lib/game_manager.hpp"
 #include "games/main_menu.hpp"
 #include "game_lib/components/render_shape.hpp"
@@ -57,8 +58,8 @@ const Color CUP_RIM_COLOR     = { 230, 220, 180 };
 const Color HASH_COLOR        = { 220, 220, 220 };
 const Color HASH_FAINT_COLOR  = { 110, 130, 110 };
 const Color ARROW_COLOR       = { 255, 240, 100 };
-const Color BANNER_BG_COLOR   = {  20,  25,  30 };
-const Color BANNER_TEXT_COLOR = { 240, 240, 240 };
+const Color BANNER_BG_COLOR   = Palette::BG_PANEL;
+const Color BANNER_TEXT_COLOR = Palette::TEXT;
 
 // Rolling resistance of the felt, and the only thing that slows a rolling ball.
 // The PhysicsMaterial friction values below are NOT it: the felt is drawn, not
@@ -1504,6 +1505,16 @@ void MiniGolfGame::render()
 
     renderCourse();
     renderObstacles();
+    const auto& h = m_course.holes[m_currentHole];
+    const UI::Canvas ui{getFrameId(), m_fontId, Z_BANNER};
+    ui.box(0, 0, COURSE_VIEW_W, COURSE_VIEW_Y, Palette::BG_PANEL);
+    ui.text("MINI GOLF", 30, 40, 174, 1.06f, Palette::SELECT);
+    ui.box(211, 19, 2, 42, Palette::LINE);
+    ui.text(m_course.name, 240, 40, 395, 1.08f);
+    ui.text(std::to_string((m_options.startHole+m_currentHole)%9+1) + ". " + h.name,
+            690, 40, 520, 1.08f, Palette::TEXT_DIM);
+    ui.text("PAR " + std::to_string(h.par), 1374, 40, 130, 1.08f, Palette::WARNING, UI::Align::Right);
+
     renderHashCompass();
     renderBallTrails();
     renderBalls();

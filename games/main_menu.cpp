@@ -1,13 +1,14 @@
 /**
  * main_menu.cpp
  *
- * Startup menu with a 2-tall card grid, game settings pages,
+ * Startup menu with a game shelf, game settings pages,
  * and player management.
  */
 
 #include "games/main_menu.hpp"
 #include "vision/vision.hpp"
-#include "game_lib/palette.hpp"
+#include "game_lib/ui.hpp"
+#include "game_lib/components/render_image.hpp"
 #include "vision/vision_link.hpp"
 #include "detect/wire_calibration.hpp"
 #include "alignment_screen.hpp"
@@ -36,12 +37,9 @@ static constexpr float    WINDOW_W      = 1920.0f;
 static constexpr float    WINDOW_H      = 1080.0f;
 
 // Card grid
-static constexpr float    LEFT_MARGIN   = 60.0f;
-static constexpr float    TOP_MARGIN    = 120.0f;    // space for title
-static constexpr float    CARD_W        = 540.0f;
-static constexpr float    CARD_H        = 330.0f;
-static constexpr float    CARD_GAP      = 30.0f;
-static constexpr int      VISIBLE_COLS  = 3;
+static constexpr float    LEFT_MARGIN   = 66.0f;
+static constexpr float    CARD_W        = 432.0f;
+static constexpr float    CARD_GAP      = 20.0f;
 static constexpr uint32_t CARD_Z        = 10;
 
 // Font sizes
@@ -70,8 +68,6 @@ MainMenu::MainMenu()
     , m_state(MenuState::CardGrid)
     , m_cursorCol(0)
     , m_cursorRow(0)
-    , m_scrollOffset(0)
-    , m_totalCols(0)
     , m_selectedGameIndex(0)
     , m_settingsCursor(0)
     , m_playerCursor(0)
@@ -118,10 +114,19 @@ Status MainMenu::init(FrameID frameId)
         return STATUS_ERROR_GENERIC;
     }
 
-    // Build card list: Player Settings first, then one card per registered
-    // game, with an Exit card at the end so the cabinet can be shut down
-    // from the menu without a keyboard.
     m_cards.clear();
+    m_logo = loadImage("assets/branding/icon-256.png");
+    const auto& games = getRegisteredGames();
+    m_gameCount = static_cast<int>(games.size());
+    for(size_t i = 0; i < games.size(); ++i)
+    {
+        ImageID cover = games[i].coverPath.empty() ? INVALID_IMAGE_ID : loadImage(games[i].coverPath.c_str());
+        // Covers fill the card edge to edge, so no destination blending is needed.
+        if(cover != INVALID_IMAGE_ID && frameId != INVALID_FRAME_ID)
+            if(auto* tex = getImageTexture(frameId, cover))
+                SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
+        m_cards.push_back({CardType::Game, i, cover});
+    }
     m_cards.push_back({CardType::PlayerSettings, 0});
     // Skipped only on the simulated source: it invents darts, so there is
     // neither a server to address nor a threshold to turn. Every other build
@@ -134,19 +139,11 @@ Status MainMenu::init(FrameID frameId)
 #endif
     m_cards.push_back({CardType::VisionDebug, 0});
 
-    const auto& games = getRegisteredGames();
-    for(size_t i = 0; i < games.size(); i++)
-    {
-        m_cards.push_back({CardType::Game, i});
-    }
-
     m_cards.push_back({CardType::Audio, 0});
     m_cards.push_back({CardType::Exit, 0});
 
-    m_totalCols = columnCount();
     m_cursorCol = 0;
-    m_cursorRow = 0;
-    m_scrollOffset = 0;
+    m_cursorRow = getPlayerCount() ? 0 : gameRows();
     m_state = MenuState::CardGrid;
 
     m_inputHints.init();
@@ -208,6 +205,11 @@ void MainMenu::shutdown()
 {
     m_virtualKeyboard.close();
     m_inputHints.shutdown();
+    for(const auto& card : m_cards)
+        if(card.cover != INVALID_IMAGE_ID) unloadImage(card.cover);
+    m_cards.clear();
+    if(m_logo != INVALID_IMAGE_ID) unloadImage(m_logo);
+    m_logo = INVALID_IMAGE_ID;
 
     if(m_smallFontId != INVALID_FONT_ID)
     {
@@ -345,50 +347,24 @@ void MainMenu::onGamepadButton(uint8_t button, bool pressed)
 // Card Grid
 // ============================================================================
 
-int MainMenu::columnCount() const
-{
-    return static_cast<int>((m_cards.size() + 1) / 2);
-}
-
-
 int MainMenu::cardIndexAt(int col, int row) const
 {
-    int idx = col * 2 + row;
-    if(idx < 0 || idx >= static_cast<int>(m_cards.size()))
+    if(col < 0 || col >= COLUMNS || row < 0) return -1;
+    if(row < gameRows())
     {
-        return -1;
+        int game = row * COLUMNS + col;
+        return game < m_gameCount ? game : -1;
     }
-    return idx;
+    int index = m_gameCount + (row - gameRows()) * COLUMNS + col;
+    return index < static_cast<int>(m_cards.size()) ? index : -1;
 }
-
 
 void MainMenu::clampCursor()
 {
-    // Clamp column
-    int maxCol = m_totalCols - 1;
-    if(maxCol < 0) maxCol = 0;
-    if(m_cursorCol > maxCol) m_cursorCol = maxCol;
-    if(m_cursorCol < 0) m_cursorCol = 0;
-
-    // Clamp row: if no card at row 1 in this column, move to row 0
-    if(cardIndexAt(m_cursorCol, m_cursorRow) < 0)
-    {
-        m_cursorRow = 0;
-    }
-
-    // Adjust scroll offset so cursor is visible
-    if(m_cursorCol < m_scrollOffset)
-    {
-        m_scrollOffset = m_cursorCol;
-    }
-    if(m_cursorCol >= m_scrollOffset + VISIBLE_COLS)
-    {
-        m_scrollOffset = m_cursorCol - VISIBLE_COLS + 1;
-    }
-    int maxScroll = m_totalCols - VISIBLE_COLS;
-    if(maxScroll < 0) maxScroll = 0;
-    if(m_scrollOffset > maxScroll) m_scrollOffset = maxScroll;
-    if(m_scrollOffset < 0) m_scrollOffset = 0;
+    const int utilities = static_cast<int>(m_cards.size()) - m_gameCount;
+    m_cursorRow = std::clamp(m_cursorRow, 0, gameRows() + (utilities - 1) / COLUMNS);
+    m_cursorCol = std::clamp(m_cursorCol, 0, COLUMNS - 1);
+    while(m_cursorCol > 0 && cardIndexAt(m_cursorCol, m_cursorRow) < 0) --m_cursorCol;
 }
 
 
@@ -521,10 +497,7 @@ void MainMenu::handleCardGridKey(uint32_t keycode)
             clampCursor();
             break;
         case SDLK_DOWN:
-            if(m_cursorRow < 1)
-            {
-                m_cursorRow = 1;
-            }
+            ++m_cursorRow;
             clampCursor();
             break;
         case SDLK_LEFT:
@@ -549,68 +522,43 @@ void MainMenu::renderCardGrid()
 {
     FrameID fid = getFrameId();
 
-    // Title
+    const UI::Canvas ui{fid, m_cardFontId, CARD_Z};
+    const UI::Canvas title{fid, m_titleFontId, CARD_Z};
+    auto picture = [&](ImageID id, float x, float y, float w, float h) {
+        if(id == INVALID_IMAGE_ID) return;
+        auto img = std::make_shared<RenderImage>();
+        img->m_imageId = id;
+        img->m_x = x;
+        img->m_y = y;
+        img->m_z = CARD_Z;
+        img->m_width = w;
+        img->m_height = h;
+        renderQueueAdd(fid, img);
+    };
+    picture(m_logo, LEFT_MARGIN, 32, 82, 82);
+    title.text("Treblotron", 168, 73, 900, .90f);
+    const int count = getPlayerCount();
+    ui.text(std::to_string(count) + (count == 1 ? " player" : " players"),
+            WINDOW_W - LEFT_MARGIN, 78, 420, .84f, Palette::TEXT_DIM, UI::Align::Right);
+    const int shelf = std::min(m_cursorRow, gameRows() - 1);
+    std::string play = "PLAY";
+    if(gameRows() > 1) play += "   " + std::to_string(shelf+1) + " / " + std::to_string(gameRows());
+    ui.text(play, LEFT_MARGIN, 160, 190, .68f, Palette::SELECT);
+    float lineX = gameRows() > 1 ? 265 : 163;
+    ui.box(lineX, 160, WINDOW_W - LEFT_MARGIN - lineX, 2, Palette::LINE);
+    ui.text("SETTINGS & RECORDS", LEFT_MARGIN, 600, 345, .68f, Palette::SELECT);
+    ui.box(396, 600, WINDOW_W - LEFT_MARGIN - 396, 2, Palette::LINE);
+
+    for(int row = std::max(0, shelf); row < gameRows() + 2; ++row)
     {
-        std::string title = "Treblotron";
-        float titleX = LEFT_MARGIN;
-
-        auto text = std::make_shared<RenderText>();
-        text->m_text     = title;
-        text->m_color    = {255, 255, 255};
-        text->m_fontId   = m_titleFontId;
-        text->m_rotation = 0.0f;
-        text->m_scaleX   = 1.0f;
-        text->m_scaleY   = 1.0f;
-        text->m_x        = titleX;
-        text->m_y        = 22.5f;
-        text->m_z        = CARD_Z;
-        renderQueueAdd(fid, text);
-    }
-
-    // Cards
-    int endCol = m_scrollOffset + VISIBLE_COLS;
-    if(endCol > m_totalCols) endCol = m_totalCols;
-
-    for(int col = m_scrollOffset; col < endCol; col++)
-    {
-        for(int row = 0; row < 2; row++)
+        if(row < gameRows() && row != shelf) continue;
+        for(int col = 0; col < COLUMNS; ++col)
         {
             int idx = cardIndexAt(col, row);
             if(idx < 0) continue;
-
-            const MenuCard& card = m_cards[idx];
-            bool isSelected = (col == m_cursorCol && row == m_cursorRow);
-
-            float cardX = LEFT_MARGIN + (col - m_scrollOffset) * (CARD_W + CARD_GAP);
-            float cardY = TOP_MARGIN + row * (CARD_H + CARD_GAP);
-
-            // Card background
-            Color bgColor = isSelected ? Palette::BG_SELECT : Palette::BG_RAISED;
-            auto bg = std::make_shared<RenderShape>();
-            bg->m_type   = ShapeType::Box;
-            bg->m_color  = bgColor;
-            bg->m_x      = cardX;
-            bg->m_y      = cardY;
-            bg->m_z      = CARD_Z;
-            bg->m_width  = CARD_W;
-            bg->m_height = CARD_H;
-            renderQueueAdd(fid, bg);
-
-            // Selection accent (left border)
-            if(isSelected)
-            {
-                auto accent = std::make_shared<RenderShape>();
-                accent->m_type   = ShapeType::Box;
-                accent->m_color  = {100, 180, 255};
-                accent->m_x      = cardX;
-                accent->m_y      = cardY;
-                accent->m_z      = CARD_Z + 1;
-                accent->m_width  = 8.0f;
-                accent->m_height = CARD_H;
-                renderQueueAdd(fid, accent);
-            }
-
-            // Card title
+            const auto& card = m_cards[idx];
+            const bool active = col == m_cursorCol && row == m_cursorRow;
+            const float x = LEFT_MARGIN + col * (CARD_W + CARD_GAP);
             std::string cardTitle;
             std::string cardDesc;
             if(card.type == CardType::PlayerSettings)
@@ -662,105 +610,32 @@ void MainMenu::renderCardGrid()
             {
                 const auto& desc = getRegisteredGames()[card.gameIndex];
                 cardTitle = desc.name;
-                cardDesc  = desc.description;
+                cardDesc = desc.caption.empty() ? desc.description : desc.caption;
             }
 
-            auto titleText = std::make_shared<RenderText>();
-            titleText->m_text     = cardTitle;
-            titleText->m_color    = {255, 255, 255};
-            titleText->m_fontId   = m_cardFontId;
-            titleText->m_rotation = 0.0f;
-            titleText->m_scaleX   = 1.0f;
-            titleText->m_scaleY   = 1.0f;
-            titleText->m_x        = cardX + 30.0f;
-            titleText->m_y        = cardY + 45.0f;
-            titleText->m_z        = CARD_Z + 2;
-            renderQueueAdd(fid, titleText);
 
-            // Card description — scale down if it overflows the card
-            float descScaleX = 1.0f;
-            float maxDescW = CARD_W - 60.0f;
-            TTF_Font* descFont = getFont(m_smallFontId);
-            if(descFont)
-            {
-                int descW = 0, descH = 0;
-                TTF_GetStringSize(descFont, cardDesc.c_str(), 0, &descW, &descH);
-                if(static_cast<float>(descW) > maxDescW)
-                {
-                    descScaleX = maxDescW / static_cast<float>(descW);
-                }
-            }
-
-            auto descText = std::make_shared<RenderText>();
-            descText->m_text     = cardDesc;
-            descText->m_color    = {160, 160, 170};
-            descText->m_fontId   = m_smallFontId;
-            descText->m_rotation = 0.0f;
-            descText->m_scaleX   = descScaleX;
-            descText->m_scaleY   = 1.0f;
-            descText->m_x        = cardX + 30.0f;
-            descText->m_y        = cardY + 105.0f;
-            descText->m_z        = CARD_Z + 2;
-            renderQueueAdd(fid, descText);
-
-            // Game cards: show max players and settings summary
             if(card.type == CardType::Game)
             {
-                const auto& desc = getRegisteredGames()[card.gameIndex];
-                std::string info = "Max " + std::to_string(desc.maxPlayers) + " players";
-                if(!desc.settings.empty())
-                {
-                    info += "  |  " + std::to_string(desc.settings.size()) + " setting"
-                          + (desc.settings.size() != 1 ? "s" : "");
-                }
-
-                auto infoText = std::make_shared<RenderText>();
-                infoText->m_text     = info;
-                infoText->m_color    = {120, 120, 130};
-                infoText->m_fontId   = m_smallFontId;
-                infoText->m_rotation = 0.0f;
-                infoText->m_scaleX   = 1.0f;
-                infoText->m_scaleY   = 1.0f;
-                infoText->m_x        = cardX + 30.0f;
-                infoText->m_y        = cardY + CARD_H - 60.0f;
-                infoText->m_z        = CARD_Z + 2;
-                renderQueueAdd(fid, infoText);
+                constexpr float y = 201, height = 338;
+                if(active) ui.box(x-5, y-5, CARD_W+10, height+10, Palette::SELECT);
+                ui.box(x, y, CARD_W, height, active ? Palette::BG_SELECT : Palette::BG_PANEL);
+                picture(card.cover, x, y, CARD_W, 208);
+                ui.text(cardTitle, x+22, y+251, 254, 1.02f, active ? Palette::SELECT : Palette::TEXT);
+                ui.text("Max " + std::to_string(getRegisteredGames()[card.gameIndex].maxPlayers),
+                        x+CARD_W-22, y+251, 115, .63f, Palette::TEXT_DIM, UI::Align::Right);
+                ui.text(cardDesc, x+22, y+301, CARD_W-44, .68f, Palette::TEXT_DIM);
+            }
+            else
+            {
+                const float y = 640 + (row - gameRows()) * 119;
+                ui.row(x, y, CARD_W, 103, active);
+                ui.text(cardTitle, x+22, y+34, CARD_W-44, .83f, active ? Palette::SELECT : Palette::TEXT);
+                ui.text(cardDesc, x+22, y+74, CARD_W-44, .60f, Palette::TEXT_DIM);
             }
         }
     }
 
-    // Scroll indicators
-    if(m_scrollOffset > 0)
-    {
-        auto arrow = std::make_shared<RenderText>();
-        arrow->m_text     = "<";
-        arrow->m_color    = {180, 180, 200};
-        arrow->m_fontId   = m_titleFontId;
-        arrow->m_rotation = 0.0f;
-        arrow->m_scaleX   = 1.0f;
-        arrow->m_scaleY   = 1.0f;
-        arrow->m_x        = 12.0f;
-        arrow->m_y        = TOP_MARGIN + CARD_H - 15.0f;
-        arrow->m_z        = CARD_Z + 3;
-        renderQueueAdd(fid, arrow);
-    }
-    if(endCol < m_totalCols)
-    {
-        auto arrow = std::make_shared<RenderText>();
-        arrow->m_text     = ">";
-        arrow->m_color    = {180, 180, 200};
-        arrow->m_fontId   = m_titleFontId;
-        arrow->m_rotation = 0.0f;
-        arrow->m_scaleX   = 1.0f;
-        arrow->m_scaleY   = 1.0f;
-        arrow->m_x        = WINDOW_W - 52.5f;
-        arrow->m_y        = TOP_MARGIN + CARD_H - 15.0f;
-        arrow->m_z        = CARD_Z + 3;
-        renderQueueAdd(fid, arrow);
-    }
-
-    // Navigation hints (above the game bar at y=620)
-    m_inputHints.render(fid, m_smallFontId, LEFT_MARGIN, 862.5f, CARD_Z, {
+    m_inputHints.render(fid, m_smallFontId, LEFT_MARGIN, 945.0f, CARD_Z, {
         {SDLK_UP,     GAMEPAD_ICON_LEFT_STICK,       "navigate"},
         {SDLK_RETURN, SDL_GAMEPAD_BUTTON_SOUTH,      "select"}
     });
@@ -770,7 +645,7 @@ void MainMenu::renderCardGrid()
     {
         auto overlay = std::make_shared<RenderShape>();
         overlay->m_type   = ShapeType::Box;
-        overlay->m_color  = {20, 20, 20};
+        overlay->m_color  = Palette::BG;
         overlay->m_x      = 0.0f;
         overlay->m_y      = 0.0f;
         overlay->m_z      = CARD_Z + 80;
@@ -785,7 +660,7 @@ void MainMenu::renderCardGrid()
 
         auto panel = std::make_shared<RenderShape>();
         panel->m_type   = ShapeType::Box;
-        panel->m_color  = {50, 50, 55};
+        panel->m_color  = Palette::BG_PANEL;
         panel->m_x      = panelX;
         panel->m_y      = panelY;
         panel->m_z      = CARD_Z + 81;
@@ -798,7 +673,7 @@ void MainMenu::renderCardGrid()
 
         auto msgText = std::make_shared<RenderText>();
         msgText->m_text     = msg;
-        msgText->m_color    = {255, 200, 80};
+        msgText->m_color    = Palette::WARNING;
         msgText->m_fontId   = m_cardFontId;
         msgText->m_rotation = 0.0f;
         msgText->m_scaleX   = 1.0f;
@@ -813,7 +688,7 @@ void MainMenu::renderCardGrid()
         std::string dismiss = "Press any key to dismiss";
         auto dismissText = std::make_shared<RenderText>();
         dismissText->m_text     = dismiss;
-        dismissText->m_color    = {140, 140, 150};
+        dismissText->m_color    = Palette::TEXT_MUTED;
         dismissText->m_fontId   = m_smallFontId;
         dismissText->m_rotation = 0.0f;
         dismissText->m_scaleX   = 1.0f;
@@ -837,7 +712,7 @@ void MainMenu::renderCardGrid()
     {
         auto overlay = std::make_shared<RenderShape>();
         overlay->m_type   = ShapeType::Box;
-        overlay->m_color  = {20, 20, 20};
+        overlay->m_color  = Palette::BG;
         overlay->m_x      = 0.0f;
         overlay->m_y      = 0.0f;
         overlay->m_z      = CARD_Z + 80;
@@ -852,7 +727,7 @@ void MainMenu::renderCardGrid()
 
         auto panel = std::make_shared<RenderShape>();
         panel->m_type   = ShapeType::Box;
-        panel->m_color  = {50, 50, 55};
+        panel->m_color  = Palette::BG_PANEL;
         panel->m_x      = panelX;
         panel->m_y      = panelY;
         panel->m_z      = CARD_Z + 81;
@@ -883,7 +758,7 @@ void MainMenu::renderCardGrid()
         };
 
         centred("Board Alignment", m_cardFontId, cardFont, panelY + 28.0f,
-                {255, 255, 255});
+                Palette::TEXT);
         const bool ready=alignment::scoringReady();
         centred(ready ? "Previous calibration retained. Check before playing." :
                         "Check the live cameras and calibration before scoring.",
@@ -900,7 +775,7 @@ void MainMenu::renderCardGrid()
         centred(alignment::cameraSetupPending() ? "Checking cameras..." :
                 alignment::setupFailed() ? "Alignment check failed. Retry or choose Start over." :
                 "No usable alignment yet.", m_smallFontId, smallFont,
-                panelY + 192.0f, {255, 200, 80});
+                panelY + 192.0f, Palette::WARNING);
 
         if(visionUsesRemoteServer())
         {
@@ -914,13 +789,13 @@ void MainMenu::renderCardGrid()
 
         centred(cams<3 ? "Connect three cameras and restart for automatic fitting." :
                          "Clear the board and check all three views.",
-                m_smallFontId, smallFont, panelY + 306.0f, {200, 200, 210});
+                m_smallFontId, smallFont, panelY + 306.0f, Palette::TEXT_DIM);
         centred("Enter    Board Alignment       M    Manual wires",
-                m_smallFontId, smallFont, panelY + 371.0f, {142, 211, 255});
+                m_smallFontId, smallFont, panelY + 371.0f, Palette::SELECT);
 
         centred("Any other key    Explore menu and Training Capture",
                 m_smallFontId, smallFont, panelY + 427.0f,
-                {200, 200, 210});
+                Palette::TEXT_DIM);
     }
 }
 
@@ -1054,119 +929,37 @@ void MainMenu::renderGameSettings()
     if(desc.updateSettings) desc.updateSettings(desc.settings,m_settingChoices);
     int settingCount = static_cast<int>(desc.settings.size());
 
-    // Title
-    {
-        auto text = std::make_shared<RenderText>();
-        text->m_text     = desc.name;
-        text->m_color    = {255, 255, 255};
-        text->m_fontId   = m_titleFontId;
-        text->m_rotation = 0.0f;
-        text->m_scaleX   = 1.0f;
-        text->m_scaleY   = 1.0f;
-        text->m_x        = SETTINGS_LEFT;
-        text->m_y        = 45.0f;
-        text->m_z        = SETTINGS_Z;
-        renderQueueAdd(fid, text);
-    }
+    const UI::Canvas ui{fid, m_cardFontId, SETTINGS_Z};
+    const UI::Canvas title{fid, m_titleFontId, SETTINGS_Z};
+    constexpr float w = WINDOW_W - 2*SETTINGS_LEFT;
+    title.text(desc.name, SETTINGS_LEFT, 72, w, .90f);
+    ui.text(desc.description, SETTINGS_LEFT, 139, w, .78f, Palette::TEXT_DIM);
 
-    // Description
+    for(int i = 0; i < settingCount; ++i)
     {
-        auto text = std::make_shared<RenderText>();
-        text->m_text     = desc.description;
-        text->m_color    = {160, 160, 170};
-        text->m_fontId   = m_smallFontId;
-        text->m_rotation = 0.0f;
-        text->m_scaleX   = 1.0f;
-        text->m_scaleY   = 1.0f;
-        text->m_x        = SETTINGS_LEFT;
-        text->m_y        = 127.5f;
-        text->m_z        = SETTINGS_Z;
-        renderQueueAdd(fid, text);
-    }
-
-    // Settings rows
-    for(int i = 0; i < settingCount; i++)
-    {
-        float rowY = SETTINGS_TOP + 45.0f + i * ROW_HEIGHT;
-        bool isSelected = (i == m_settingsCursor);
-
-        // Row highlight
-        if(isSelected)
+        const bool active = i == m_settingsCursor;
+        const float y = 194 + i * ROW_HEIGHT;
+        const auto choice = m_settingChoices[i];
+        const auto& setting = desc.settings[i];
+        ui.row(SETTINGS_LEFT, y, w, 74, active);
+        ui.text(setting.name, SETTINGS_LEFT+28, y+37, 702, .88f);
+        if(m_audioSettings)
         {
-            auto bg = std::make_shared<RenderShape>();
-            bg->m_type   = ShapeType::Box;
-            bg->m_color  = {60, 60, 100};
-            bg->m_x      = SETTINGS_LEFT - 15.0f;
-            bg->m_y      = rowY - 7.5f;
-            bg->m_z      = SETTINGS_Z;
-            bg->m_width  = WINDOW_W - 2 * SETTINGS_LEFT + 30.0f;
-            bg->m_height = ROW_HEIGHT - 6.0f;
-            renderQueueAdd(fid, bg);
+            for(size_t j = 0; j < 10; ++j)
+                ui.box(838 + j*60, y+26, 50, 22, j >= choice ? Palette::LINE :
+                    active ? Palette::SELECT : Palette::TEXT_DIM);
         }
-
-        // Setting name
-        auto nameText = std::make_shared<RenderText>();
-        nameText->m_text     = desc.settings[i].name;
-        nameText->m_color    = isSelected ? Palette::TEXT : Palette::TEXT_DIM;
-        nameText->m_fontId   = m_cardFontId;
-        nameText->m_rotation = 0.0f;
-        nameText->m_scaleX   = 1.0f;
-        nameText->m_scaleY   = 1.0f;
-        nameText->m_x        = SETTINGS_LEFT;
-        nameText->m_y        = rowY + ROW_PAD;
-        nameText->m_z        = SETTINGS_Z + 1;
-        renderQueueAdd(fid, nameText);
-
-        // Current option value with arrows
-        size_t choiceIdx = m_settingChoices[i];
-        std::string optionLabel = "<  " + desc.settings[i].options[choiceIdx].label + "  >";
-
-        auto optText = std::make_shared<RenderText>();
-        optText->m_text     = optionLabel;
-        optText->m_color    = isSelected ? Palette::SELECT : Palette::TEXT_MUTED;
-        optText->m_fontId   = m_cardFontId;
-        optText->m_rotation = 0.0f;
-        optText->m_scaleX   = 1.0f;
-        optText->m_scaleY   = 1.0f;
-        optText->m_x        = OPTION_X;
-        optText->m_y        = rowY + ROW_PAD;
-        optText->m_z        = SETTINGS_Z + 1;
-        renderQueueAdd(fid, optText);
+        ui.text("<   " + setting.options[choice].label + "   >", SETTINGS_LEFT+w-28, y+37,
+                m_audioSettings ? 285 : 815, .88f, active ? Palette::SELECT : Palette::TEXT_DIM, UI::Align::Right);
     }
-
-    // Start Game button
-    {
-        float btnY = SETTINGS_TOP + 45.0f + settingCount * ROW_HEIGHT;
-        bool isSelected = (m_settingsCursor == settingCount);
-
-        if(isSelected)
-        {
-            auto bg = std::make_shared<RenderShape>();
-            bg->m_type   = ShapeType::Box;
-            bg->m_color  = {40, 100, 60};
-            bg->m_x      = SETTINGS_LEFT - 15.0f;
-            bg->m_y      = btnY - 7.5f;
-            bg->m_z      = SETTINGS_Z;
-            bg->m_width  = 375.0f;
-            bg->m_height = ROW_HEIGHT - 6.0f;
-            renderQueueAdd(fid, bg);
-        }
-
-        auto btnText = std::make_shared<RenderText>();
-        btnText->m_text     = m_audioSettings ? "Done" : "Start Game";
-        btnText->m_color    = isSelected ? Palette::CONFIRM : Palette::TEXT_DIM;
-        btnText->m_fontId   = m_cardFontId;
-        btnText->m_rotation = 0.0f;
-        btnText->m_scaleX   = 1.0f;
-        btnText->m_scaleY   = 1.0f;
-        btnText->m_x        = SETTINGS_LEFT;
-        btnText->m_y        = btnY + ROW_PAD;
-        btnText->m_z        = SETTINGS_Z + 1;
-        renderQueueAdd(fid, btnText);
-    }
+    const bool ready = m_settingsCursor == settingCount;
+    const float y = 220 + settingCount * ROW_HEIGHT;
+    ui.box(SETTINGS_LEFT, y, 404, 78, ready ? Palette::SELECT : Palette::BG_RAISED);
+    ui.text(m_audioSettings ? "Done" : "Start Game", SETTINGS_LEFT+202, y+39, 360, .9f,
+            ready ? Palette::BG : Palette::TEXT, UI::Align::Center);
 
     // Hints
-    m_inputHints.render(fid, m_smallFontId, SETTINGS_LEFT, 862.5f, SETTINGS_Z, {
+    m_inputHints.render(fid, m_smallFontId, SETTINGS_LEFT, 945.0f, SETTINGS_Z, {
         {SDLK_UP,     GAMEPAD_ICON_LEFT_STICK,       "navigate"},
         {SDLK_LEFT,   GAMEPAD_ICON_LEFT_STICK,       "change"},
         {SDLK_RETURN, SDL_GAMEPAD_BUTTON_SOUTH,      "confirm"},
@@ -1179,7 +972,7 @@ void MainMenu::renderGameSettings()
         // Dark overlay
         auto overlay = std::make_shared<RenderShape>();
         overlay->m_type   = ShapeType::Box;
-        overlay->m_color  = {20, 20, 20};
+        overlay->m_color  = Palette::BG;
         overlay->m_x      = 0.0f;
         overlay->m_y      = 0.0f;
         overlay->m_z      = SETTINGS_Z + 80;
@@ -1195,7 +988,7 @@ void MainMenu::renderGameSettings()
 
         auto panel = std::make_shared<RenderShape>();
         panel->m_type   = ShapeType::Box;
-        panel->m_color  = {50, 50, 55};
+        panel->m_color  = Palette::BG_PANEL;
         panel->m_x      = panelX;
         panel->m_y      = panelY;
         panel->m_z      = SETTINGS_Z + 81;
@@ -1211,7 +1004,7 @@ void MainMenu::renderGameSettings()
 
         auto line1 = std::make_shared<RenderText>();
         line1->m_text     = msg1;
-        line1->m_color    = {255, 200, 80};
+        line1->m_color    = Palette::WARNING;
         line1->m_fontId   = m_cardFontId;
         line1->m_rotation = 0.0f;
         line1->m_scaleX   = 1.0f;
@@ -1225,7 +1018,7 @@ void MainMenu::renderGameSettings()
 
         auto line2 = std::make_shared<RenderText>();
         line2->m_text     = msg2;
-        line2->m_color    = {255, 200, 80};
+        line2->m_color    = Palette::WARNING;
         line2->m_fontId   = m_cardFontId;
         line2->m_rotation = 0.0f;
         line2->m_scaleX   = 1.0f;
@@ -1241,7 +1034,7 @@ void MainMenu::renderGameSettings()
         std::string dismiss = "Press any key to dismiss";
         auto dismissText = std::make_shared<RenderText>();
         dismissText->m_text     = dismiss;
-        dismissText->m_color    = {140, 140, 150};
+        dismissText->m_color    = Palette::TEXT_MUTED;
         dismissText->m_fontId   = m_smallFontId;
         dismissText->m_rotation = 0.0f;
         dismissText->m_scaleX   = 1.0f;
@@ -1260,7 +1053,7 @@ void MainMenu::renderGameSettings()
     {
         auto npOverlay = std::make_shared<RenderShape>();
         npOverlay->m_type   = ShapeType::Box;
-        npOverlay->m_color  = {20, 20, 20};
+        npOverlay->m_color  = Palette::BG;
         npOverlay->m_x      = 0.0f;
         npOverlay->m_y      = 0.0f;
         npOverlay->m_z      = SETTINGS_Z + 80;
@@ -1275,7 +1068,7 @@ void MainMenu::renderGameSettings()
 
         auto npPanel = std::make_shared<RenderShape>();
         npPanel->m_type   = ShapeType::Box;
-        npPanel->m_color  = {50, 50, 55};
+        npPanel->m_color  = Palette::BG_PANEL;
         npPanel->m_x      = npPanelX;
         npPanel->m_y      = npPanelY;
         npPanel->m_z      = SETTINGS_Z + 81;
@@ -1288,7 +1081,7 @@ void MainMenu::renderGameSettings()
 
         auto npText = std::make_shared<RenderText>();
         npText->m_text     = npMsg;
-        npText->m_color    = {255, 200, 80};
+        npText->m_color    = Palette::WARNING;
         npText->m_fontId   = m_cardFontId;
         npText->m_rotation = 0.0f;
         npText->m_scaleX   = 1.0f;
@@ -1303,7 +1096,7 @@ void MainMenu::renderGameSettings()
         std::string npDismiss = "Press any key to dismiss";
         auto npDismissText = std::make_shared<RenderText>();
         npDismissText->m_text     = npDismiss;
-        npDismissText->m_color    = {140, 140, 150};
+        npDismissText->m_color    = Palette::TEXT_MUTED;
         npDismissText->m_fontId   = m_smallFontId;
         npDismissText->m_rotation = 0.0f;
         npDismissText->m_scaleX   = 1.0f;
@@ -1753,20 +1546,9 @@ void MainMenu::renderPlayerSettings()
     uint8_t teamCount = getTeamCount();
     TTF_Font* cardFont = getFont(m_cardFontId);
 
-    // Title
-    {
-        auto text = std::make_shared<RenderText>();
-        text->m_text     = "Player Settings";
-        text->m_color    = {255, 255, 255};
-        text->m_fontId   = m_titleFontId;
-        text->m_rotation = 0.0f;
-        text->m_scaleX   = 1.0f;
-        text->m_scaleY   = 1.0f;
-        text->m_x        = SETTINGS_LEFT;
-        text->m_y        = 45.0f;
-        text->m_z        = SETTINGS_Z;
-        renderQueueAdd(fid, text);
-    }
+    const UI::Canvas ui{fid, m_cardFontId, SETTINGS_Z};
+    UI::Canvas{fid, m_titleFontId, SETTINGS_Z}.text("Player Settings", SETTINGS_LEFT, 72, 1400, .90f);
+    ui.text("Players", SETTINGS_LEFT, 135, 600, .75f, Palette::SELECT);
 
     // Visual rows are laid out as:
     //   0..playerCount-1              = player rows
@@ -1802,18 +1584,8 @@ void MainMenu::renderPlayerSettings()
         bool isSelected = (static_cast<int>(i) == m_playerCursor);
 
         // Row highlight
-        if(isSelected)
-        {
-            auto bg = std::make_shared<RenderShape>();
-            bg->m_type   = ShapeType::Box;
-            bg->m_color  = {60, 60, 100};
-            bg->m_x      = SETTINGS_LEFT - 15.0f;
-            bg->m_y      = rowY - 7.5f;
-            bg->m_z      = SETTINGS_Z;
-            bg->m_width  = WINDOW_W - 2 * SETTINGS_LEFT + 30.0f;
-            bg->m_height = ROW_HEIGHT - 6.0f;
-            renderQueueAdd(fid, bg);
-        }
+        ui.row(SETTINGS_LEFT - 15, rowY - 7.5f,
+            WINDOW_W - 2 * SETTINGS_LEFT + 30, ROW_HEIGHT - 6, isSelected);
 
         PlayerID pid = getPlayerByIndex(i);
         std::string name;
@@ -1835,23 +1607,7 @@ void MainMenu::renderPlayerSettings()
 
         float boxY = rowY - 7.5f;
         float boxH = ROW_HEIGHT - 6.0f;
-        int textW = 0, textH = 0;
-        if(cardFont)
-        {
-            TTF_GetStringSize(cardFont, name.c_str(), 0, &textW, &textH);
-        }
-
-        auto nameText = std::make_shared<RenderText>();
-        nameText->m_text     = name;
-        nameText->m_color    = isSelected ? Palette::TEXT : Palette::TEXT_DIM;
-        nameText->m_fontId   = m_cardFontId;
-        nameText->m_rotation = 0.0f;
-        nameText->m_scaleX   = 1.0f;
-        nameText->m_scaleY   = 1.0f;
-        nameText->m_x        = SETTINGS_LEFT;
-        nameText->m_y        = boxY + (boxH - textH) * 0.5f;
-        nameText->m_z        = SETTINGS_Z + 1;
-        renderQueueAdd(fid, nameText);
+        ui.text(name, SETTINGS_LEFT+12, boxY+boxH/2, 704, .91f, isSelected ? Palette::TEXT : Palette::TEXT_DIM);
 
         // Team assignment label (right side)
         if(teamCount > 0 && pid != INVALID_PLAYER_ID && !m_renaming)
@@ -1867,17 +1623,7 @@ void MainMenu::renderPlayerSettings()
                 teamLabel = getTeamName(tid);
             }
 
-            auto teamText = std::make_shared<RenderText>();
-            teamText->m_text     = teamLabel;
-            teamText->m_color    = isSelected ? Palette::SELECT : Palette::TEXT_MUTED;
-            teamText->m_fontId   = m_cardFontId;
-            teamText->m_rotation = 0.0f;
-            teamText->m_scaleX   = 1.0f;
-            teamText->m_scaleY   = 1.0f;
-            teamText->m_x        = OPTION_X;
-            teamText->m_y        = boxY + (boxH - textH) * 0.5f;
-            teamText->m_z        = SETTINGS_Z + 1;
-            renderQueueAdd(fid, teamText);
+            ui.text(teamLabel, OPTION_X, boxY+boxH/2, 396, .86f, isSelected ? Palette::SELECT : Palette::TEXT_MUTED);
         }
 
         // Action hints for selected player row (not renaming)
@@ -1903,37 +1649,9 @@ void MainMenu::renderPlayerSettings()
             float addBoxY = rowY - 7.5f;
             float addBoxH = ROW_HEIGHT - 6.0f;
 
-            if(isSelected)
-            {
-                auto bg = std::make_shared<RenderShape>();
-                bg->m_type   = ShapeType::Box;
-                bg->m_color  = {40, 80, 60};
-                bg->m_x      = SETTINGS_LEFT - 15.0f;
-                bg->m_y      = addBoxY;
-                bg->m_z      = SETTINGS_Z;
-                bg->m_width  = 450.0f;
-                bg->m_height = addBoxH;
-                renderQueueAdd(fid, bg);
-            }
-
-            std::string addLabel = "+ Add Player";
-            int addTextW = 0, addTextH = 0;
-            if(cardFont)
-            {
-                TTF_GetStringSize(cardFont, addLabel.c_str(), 0, &addTextW, &addTextH);
-            }
-
-            auto addText = std::make_shared<RenderText>();
-            addText->m_text     = addLabel;
-            addText->m_color    = isSelected ? Palette::CONFIRM : Palette::TEXT_DIM;
-            addText->m_fontId   = m_cardFontId;
-            addText->m_rotation = 0.0f;
-            addText->m_scaleX   = 1.0f;
-            addText->m_scaleY   = 1.0f;
-            addText->m_x        = SETTINGS_LEFT;
-            addText->m_y        = addBoxY + (addBoxH - addTextH) * 0.5f;
-            addText->m_z        = SETTINGS_Z + 1;
-            renderQueueAdd(fid, addText);
+            if(isSelected) ui.row(SETTINGS_LEFT-15, addBoxY, 450, addBoxH, true);
+            ui.text("+ Add Player", SETTINGS_LEFT+12, addBoxY+addBoxH/2, 378, .91f,
+                    isSelected ? Palette::SELECT : Palette::TEXT_DIM);
         }
     }
 
@@ -1948,7 +1666,7 @@ void MainMenu::renderPlayerSettings()
             // Divider line
             auto line = std::make_shared<RenderShape>();
             line->m_type   = ShapeType::Box;
-            line->m_color  = {80, 80, 90};
+            line->m_color  = Palette::LINE;
             line->m_x      = SETTINGS_LEFT - 15.0f;
             line->m_y      = divY + 7.5f;
             line->m_z      = SETTINGS_Z;
@@ -1959,7 +1677,7 @@ void MainMenu::renderPlayerSettings()
             // "Teams" header text
             auto header = std::make_shared<RenderText>();
             header->m_text     = "Teams";
-            header->m_color    = {160, 160, 170};
+            header->m_color    = Palette::SELECT;
             header->m_fontId   = m_smallFontId;
             header->m_rotation = 0.0f;
             header->m_scaleX   = 1.0f;
@@ -1982,18 +1700,8 @@ void MainMenu::renderPlayerSettings()
         float rowY = contentStartY + screenRow * ROW_HEIGHT;
         bool isSelected = (logicalRow == m_playerCursor);
 
-        if(isSelected)
-        {
-            auto bg = std::make_shared<RenderShape>();
-            bg->m_type   = ShapeType::Box;
-            bg->m_color  = {60, 60, 100};
-            bg->m_x      = SETTINGS_LEFT - 15.0f;
-            bg->m_y      = rowY - 7.5f;
-            bg->m_z      = SETTINGS_Z;
-            bg->m_width  = WINDOW_W - 2 * SETTINGS_LEFT + 30.0f;
-            bg->m_height = ROW_HEIGHT - 6.0f;
-            renderQueueAdd(fid, bg);
-        }
+        ui.row(SETTINGS_LEFT - 15, rowY - 7.5f,
+            WINDOW_W - 2 * SETTINGS_LEFT + 30, ROW_HEIGHT - 6, isSelected);
 
         TeamID tid = getTeamByIndex(t);
         std::string teamName;
@@ -2015,23 +1723,7 @@ void MainMenu::renderPlayerSettings()
 
         float boxY = rowY - 7.5f;
         float boxH = ROW_HEIGHT - 6.0f;
-        int textW = 0, textH = 0;
-        if(cardFont)
-        {
-            TTF_GetStringSize(cardFont, teamName.c_str(), 0, &textW, &textH);
-        }
-
-        auto nameText = std::make_shared<RenderText>();
-        nameText->m_text     = teamName;
-        nameText->m_color    = isSelected ? Palette::TEXT : Palette::TEXT_DIM;
-        nameText->m_fontId   = m_cardFontId;
-        nameText->m_rotation = 0.0f;
-        nameText->m_scaleX   = 1.0f;
-        nameText->m_scaleY   = 1.0f;
-        nameText->m_x        = SETTINGS_LEFT;
-        nameText->m_y        = boxY + (boxH - textH) * 0.5f;
-        nameText->m_z        = SETTINGS_Z + 1;
-        renderQueueAdd(fid, nameText);
+        ui.text(teamName, SETTINGS_LEFT+12, boxY+boxH/2, 704, .91f, isSelected ? Palette::TEXT : Palette::TEXT_DIM);
 
         // Action hints for selected team row (not renaming)
         if(isSelected && !m_renamingTeam)
@@ -2056,37 +1748,9 @@ void MainMenu::renderPlayerSettings()
             float addBoxY = rowY - 7.5f;
             float addBoxH = ROW_HEIGHT - 6.0f;
 
-            if(isSelected)
-            {
-                auto bg = std::make_shared<RenderShape>();
-                bg->m_type   = ShapeType::Box;
-                bg->m_color  = {40, 80, 60};
-                bg->m_x      = SETTINGS_LEFT - 15.0f;
-                bg->m_y      = addBoxY;
-                bg->m_z      = SETTINGS_Z;
-                bg->m_width  = 450.0f;
-                bg->m_height = addBoxH;
-                renderQueueAdd(fid, bg);
-            }
-
-            std::string addLabel = "+ Add Team";
-            int addTextW = 0, addTextH = 0;
-            if(cardFont)
-            {
-                TTF_GetStringSize(cardFont, addLabel.c_str(), 0, &addTextW, &addTextH);
-            }
-
-            auto addText = std::make_shared<RenderText>();
-            addText->m_text     = addLabel;
-            addText->m_color    = isSelected ? Palette::CONFIRM : Palette::TEXT_DIM;
-            addText->m_fontId   = m_cardFontId;
-            addText->m_rotation = 0.0f;
-            addText->m_scaleX   = 1.0f;
-            addText->m_scaleY   = 1.0f;
-            addText->m_x        = SETTINGS_LEFT;
-            addText->m_y        = addBoxY + (addBoxH - addTextH) * 0.5f;
-            addText->m_z        = SETTINGS_Z + 1;
-            renderQueueAdd(fid, addText);
+            if(isSelected) ui.row(SETTINGS_LEFT-15, addBoxY, 450, addBoxH, true);
+            ui.text("+ Add Team", SETTINGS_LEFT+12, addBoxY+addBoxH/2, 378, .91f,
+                    isSelected ? Palette::SELECT : Palette::TEXT_DIM);
         }
     }
 
@@ -2097,7 +1761,7 @@ void MainMenu::renderPlayerSettings()
     }
     else if(m_renaming || m_renamingTeam)
     {
-        m_inputHints.render(fid, m_smallFontId, SETTINGS_LEFT, 862.5f, SETTINGS_Z, {
+        m_inputHints.render(fid, m_smallFontId, SETTINGS_LEFT, 945.0f, SETTINGS_Z, {
             {SDLK_RETURN, SDL_GAMEPAD_BUTTON_SOUTH, "confirm"},
             {SDLK_ESCAPE, SDL_GAMEPAD_BUTTON_EAST,  "cancel"}
         });
@@ -2114,7 +1778,7 @@ void MainMenu::renderPlayerSettings()
         {
             hints.insert(hints.begin() + 1, {SDLK_LEFT, GAMEPAD_ICON_LEFT_STICK, "team"});
         }
-        m_inputHints.render(fid, m_smallFontId, SETTINGS_LEFT, 862.5f, SETTINGS_Z, hints);
+        m_inputHints.render(fid, m_smallFontId, SETTINGS_LEFT, 945.0f, SETTINGS_Z, hints);
     }
 
     // ---- Warning popups ----
@@ -2137,7 +1801,7 @@ void MainMenu::renderPlayerSettings()
         // Dark overlay
         auto overlay = std::make_shared<RenderShape>();
         overlay->m_type   = ShapeType::Box;
-        overlay->m_color  = {20, 20, 20};
+        overlay->m_color  = Palette::BG;
         overlay->m_x      = 0.0f;
         overlay->m_y      = 0.0f;
         overlay->m_z      = SETTINGS_Z + 80;
@@ -2153,7 +1817,7 @@ void MainMenu::renderPlayerSettings()
 
         auto panel = std::make_shared<RenderShape>();
         panel->m_type   = ShapeType::Box;
-        panel->m_color  = {50, 50, 55};
+        panel->m_color  = Palette::BG_PANEL;
         panel->m_x      = panelX;
         panel->m_y      = panelY;
         panel->m_z      = SETTINGS_Z + 81;
@@ -2167,7 +1831,7 @@ void MainMenu::renderPlayerSettings()
 
         auto line1 = std::make_shared<RenderText>();
         line1->m_text     = msg1;
-        line1->m_color    = {255, 200, 80};
+        line1->m_color    = Palette::WARNING;
         line1->m_fontId   = m_cardFontId;
         line1->m_rotation = 0.0f;
         line1->m_scaleX   = 1.0f;
@@ -2182,7 +1846,7 @@ void MainMenu::renderPlayerSettings()
 
         auto line2 = std::make_shared<RenderText>();
         line2->m_text     = msg2;
-        line2->m_color    = {255, 200, 80};
+        line2->m_color    = Palette::WARNING;
         line2->m_fontId   = m_cardFontId;
         line2->m_rotation = 0.0f;
         line2->m_scaleX   = 1.0f;
@@ -2198,7 +1862,7 @@ void MainMenu::renderPlayerSettings()
         std::string dismiss = "Press any key to dismiss";
         auto dismissText = std::make_shared<RenderText>();
         dismissText->m_text     = dismiss;
-        dismissText->m_color    = {140, 140, 150};
+        dismissText->m_color    = Palette::TEXT_MUTED;
         dismissText->m_fontId   = m_smallFontId;
         dismissText->m_rotation = 0.0f;
         dismissText->m_scaleX   = 1.0f;

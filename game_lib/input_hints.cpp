@@ -5,6 +5,7 @@
  */
 
 #include "game_lib/input_hints.hpp"
+#include "game_lib/palette.hpp"
 #include "game_lib/components/render_image.hpp"
 #include "game_lib/components/render_text.hpp"
 #include "frame/render_queue.hpp"
@@ -145,13 +146,14 @@ void InputHints::render(FrameID frameId, FontID fontId, float x, float y,
         {
             auto text = std::make_shared<RenderText>();
             text->m_text     = hint.label;
-            text->m_color    = {160, 160, 170};
+            text->m_color    = Palette::TEXT_DIM;
             text->m_fontId   = fontId;
             text->m_rotation = 0.0f;
-            text->m_scaleX   = 1.0f;
-            text->m_scaleY   = 1.0f;
+            text->m_scaleX   = .86f;
+            text->m_scaleY   = .86f;
             text->m_x        = curX;
-            text->m_y        = y + 3.0f;  // slight vertical offset to align with icon
+            text->m_y        = y + ICON_SIZE / 2;
+            text->m_anchorY  = .5f;
             text->m_z        = z + 1;
             renderQueueAdd(frameId, text);
 
@@ -161,7 +163,7 @@ void InputHints::render(FrameID frameId, FontID fontId, float x, float y,
             {
                 int textW = 0, textH = 0;
                 TTF_GetStringSize(font, hint.label.c_str(), 0, &textW, &textH);
-                curX += static_cast<float>(textW);
+                curX += static_cast<float>(textW) * .86f;
             }
             else
             {

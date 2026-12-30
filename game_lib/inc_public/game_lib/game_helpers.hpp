@@ -10,11 +10,13 @@
 #define GAME_HELPERS_HPP
 
 #include "game_lib/game.hpp"
+#include "game_lib/palette.hpp"
 #include "game_lib/components/render_object.hpp"
 #include "frame/frame.hpp"
 #include "players/players.hpp"
 #include <cstdint>
 #include <string>
+#include <optional>
 #include <vector>
 
 
@@ -31,16 +33,15 @@ namespace GameLayout
 
     constexpr float BLINK_PERIOD = 1.2f;
 
-    // Bottom player bar. Drawn by the game manager over everything else, so
-    // anything a game puts below BAR_Y is invisible no matter its own z.
+    // The game manager reserves this area during a visit and collection.
     constexpr float BAR_Y      = 930.0f;
     constexpr float BAR_HEIGHT = 150.0f;
 
     // Right scoreboard panel
     constexpr float RIGHT_PANEL_X  = 1410.0f;
     constexpr float RIGHT_PANEL_W  = 480.0f;
-    constexpr float SCORE_TOP_Y    = 180.0f;
-    constexpr float SCORE_ROW_H    = 75.0f;
+    constexpr float SCORE_TOP_Y    = 125.0f;
+    constexpr float SCORE_ROW_H    = 108.0f;
 
     // Z-ordering
     constexpr uint32_t SIDEBAR_Z  = 100;
@@ -84,9 +85,10 @@ struct ScoreboardEntry
 {
     std::string name;
     std::string value;
-    Color       valueColor = {255, 255, 255};
+    Color       valueColor = Palette::TEXT;
     std::string detailText;                      // optional second line below value
-    Color       detailColor = {130, 180, 220};   // default light blue
+    Color       detailColor = Palette::TEXT_DIM;
+    std::optional<Color> marker;
 };
 
 /**
@@ -95,7 +97,7 @@ struct ScoreboardEntry
  */
 void renderScoreboardPanel(FrameID frameId, FontID fontId,
                            const std::vector<ScoreboardEntry>& entries,
-                           uint8_t currentPlayerIndex);
+                           uint8_t currentPlayerIndex, const char* metric);
 
 
 // ============================================================================
@@ -110,7 +112,7 @@ void renderScoreboardPanel(FrameID frameId, FontID fontId,
 void renderAnnouncementBanner(FrameID frameId, FontID largeFontId,
                                const std::string& heading,
                                const std::string& message,
-                               Color messageColor = {40, 220, 80});
+                               Color messageColor = Palette::SELECT);
 
 
 // ============================================================================

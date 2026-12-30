@@ -17,6 +17,8 @@ static struct CricketRegistrar
     {
         GameDescriptor desc;
         desc.name        = "Cricket";
+        desc.coverPath   = "assets/games/cricket/cover.svg";
+        desc.caption     = "Close targets and score";
         desc.description = "Close numbers and outscore opponents";
         desc.maxPlayers  = 6;
         desc.settings.push_back({

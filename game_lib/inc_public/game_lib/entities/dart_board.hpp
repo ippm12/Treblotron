@@ -83,7 +83,7 @@ class DartBoard
         void setSegmentColor(DartSegment segment, Color color);
 
         /** Enqueue all segment shapes to the render queue for drawing. */
-        void enqueueRender(FrameID frameId);
+        void enqueueRender(FrameID frameId, bool opaque = false);
 
         /** Move the entire board to a new center position. */
         void setPosition(float centerX, float centerY);
@@ -133,6 +133,7 @@ class DartBoard
         // Cached board texture (all shapes pre-rendered)
         SDL_Texture*  m_cachedTexture = nullptr;
         bool          m_textureDirty  = true;
+        bool          m_opaque = false;
         float         m_texW          = 0.0f;
         float         m_texH          = 0.0f;
         float         m_texOffsetX    = 0.0f;

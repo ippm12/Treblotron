@@ -39,7 +39,35 @@ python scripts/make_model_figures.py
 The second command uses headless Chrome or Edge. Legacy architecture figures
 stay with the intermediate assets under `build/figassets/` by default.
 
-## Captures
+## Game screens
+
+![Game selection and settings](ui/home.png)
+
+| Game | In play | More views |
+|---|---|---|
+| X01 | [Remaining score and visit](ui/x01.png) | [Collect darts](ui/collect.png) |
+| Cricket | [Marks and points](ui/cricket.png) | [Game setup](ui/cricket-setup.png) |
+| Dartfleet | [Battle radar](ui/dartfleet.png) | [Fleet placement](ui/placement.png) |
+| Mini Golf | [Treble Beach](ui/minigolf.png) | [Scorecard](ui/scorecard.png) |
+
+The [player list](ui/players.png), [audio controls](ui/settings.png),
+[high scores](ui/high_scores.png), [pause menu](ui/pause.png) and
+[match result](ui/winner.png) use the same colors and focus indicator. The examples use sample players in the
+simulator build. Camera builds also show vision and capture tools.
+
+Run `python tests/run.py integration/gui --render` to capture the UI in
+`build/tests/integration/gui/`. The numbered setup images follow the game order on the home screen.
+The high scores example comes from
+`python tests/run.py integration/high_scores` in the adjacent `high_scores/`
+directory. Both use isolated test data.
+
+The GUI suite reports median and 95th percentile draw time over 60 frames
+after warm-up at 1920 × 1080. It uses the SDL software renderer with a fixed
+game state, including queue submission and flush. Physics, camera processing,
+presentation and saving screenshots are excluded. A live game also has to
+update highlights, move objects and process input.
+
+## Original captures
 
 Photographs and screenshots, kept as they came off the camera and the app --
 nothing here is generated, so re-running the figure scripts will not touch them.
@@ -49,10 +77,10 @@ nothing here is generated, so re-running the figure scripts will not touch them.
 | `live-x01.jpg` | the rig and the board, three darts in, X01 showing the scores they made | README hero |
 | `live-dartfleet.jpg` | the same rig running Dartfleet | README hero |
 | `live-cricket.jpg` | the same rig running Cricket | README hero |
-| `game-dartfleet.png` | Dartfleet full screen: two boards, ships, hit markers | The games |
-| `game-x01.png` | X01 full screen: running score, leg history, four-player board | The games |
-| `game-cricket.png` | Cricket full screen: marks grid for three teams | The games |
-| `game-minigolf.png` | Mini Golf on Sandstone Bend: four players, sand traps, aiming guides and a ball trail; supplied as `Darts_Minigolf.png` | The games |
+| `game-dartfleet.png` | Dartfleet full screen: two boards, ships, hit markers | Previous interface |
+| `game-x01.png` | X01 full screen: running score, leg history, four-player board | Previous interface |
+| `game-cricket.png` | Cricket full screen: marks grid for three teams | Previous interface |
+| `game-minigolf.png` | Mini Golf on Sandstone Bend: four players, sand traps, aiming guides and a ball trail; supplied as `Darts_Minigolf.png` | Previous interface |
 
 The live shots are 480 x 640. That is enough at the size the README renders
 them, three to a row, but too small to enlarge -- if the originals off the phone

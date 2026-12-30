@@ -425,12 +425,5 @@ void MiniGolfGame::renderObstacles(bool drawSurfaces,bool drawRails)
         }
         if(age<0.12f) circle(p.destructionPosition,20*(1-age/0.12f),{255,240,180},CourseLayer::Effect+1);
     }
-    // Always-visible legend makes the first few holes usable as a sampler.
-    auto title=std::make_shared<RenderText>();
-    title->m_text=std::to_string((m_options.startHole+m_currentHole)%9+1)+". "+h.name;
-    title->m_fontId=m_fontId; title->m_color={235,235,215};
-    title->m_x=30; title->m_y=25; title->m_z=200;
-    title->m_scaleX=1; title->m_scaleY=1; title->m_rotation=0;
-    renderQueueAdd(fid,title);
 }
 }

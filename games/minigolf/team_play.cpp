@@ -1,7 +1,7 @@
 #include "minigolf.hpp"
 #include "players/players.hpp"
 #include "game_lib/components/render_shape.hpp"
-#include "game_lib/components/render_text.hpp"
+#include "game_lib/ui.hpp"
 #include "frame/render_queue.hpp"
 #include <algorithm>
 #include <cmath>
@@ -123,12 +123,6 @@ void MiniGolfGame::renderScramble()
 {
     if(m_options.teams!=TeamMode::Scramble || m_teams.empty()) return;
     const auto fid=getFrameId();
-    auto text=[&](std::string value,float x,float y,Color color,uint32_t z,float scale=1.0f) {
-        auto t=std::make_shared<RenderText>();
-        t->m_text=value; t->m_fontId=m_fontId; t->m_x=x; t->m_y=y;
-        t->m_color=color; t->m_z=z; t->m_rotation=0; t->m_scaleX=scale; t->m_scaleY=scale;
-        renderQueueAdd(fid,t);
-    };
     const auto& team=m_teams[m_currentPlayer];
     for(size_t i=0;i<team.attempts.size();++i) {
         const auto& a=team.attempts[i];
@@ -138,27 +132,27 @@ void MiniGolfGame::renderScramble()
         ring->m_width=2*BALL_RADIUS_PX; ring->m_height=0; ring->m_rotation=0;
         ring->m_color=BALL_COLORS[a.member%BALL_COLORS.size()]; ring->m_z=CourseLayer::Ball+2;
         renderQueueAdd(fid,ring);
-        text(std::to_string(i+1),x-8,y-16,{255,255,255},CourseLayer::Ball+3);
+        UI::Canvas{fid,m_fontId,CourseLayer::Ball+2}.text(std::to_string(i+1),x,y,28,1,
+            Palette::TEXT,UI::Align::Center);
     }
     if(m_phase!=Phase::ScrambleChoice) return;
-    auto panel=std::make_shared<RenderShape>();
-    panel->m_type=ShapeType::Box; panel->m_x=COURSE_VIEW_W; panel->m_y=0;
-    panel->m_width=1920-COURSE_VIEW_W; panel->m_height=GameLayout::BAR_Y;
-    panel->m_rotation=0; panel->m_z=150; panel->m_color={25,30,40};
-    renderQueueAdd(fid,panel);
-    text("Choose a scramble result",COURSE_VIEW_W+25,40,{245,245,245},151);
-    text(team.name,COURSE_VIEW_W+25,90,{180,205,240},151);
-    for(size_t i=0;i<team.attempts.size();++i) {
+    const UI::Canvas ui{fid, m_fontId, 150};
+    constexpr float x = COURSE_VIEW_W + 25;
+    ui.box(COURSE_VIEW_W, 0, 1920-COURSE_VIEW_W, GameLayout::BAR_Y, Palette::BG);
+    ui.text("Choose a scramble result", x, 60, 448, 1.1f);
+    ui.text(team.name, x, 112, 448, .95f, Palette::SELECT);
+    for(size_t i=0; i<team.attempts.size(); ++i)
+    {
         const auto& a=team.attempts[i];
         std::string name=getPlayerName(getPlayerByIndex(a.member));
         if(name.empty()) name="Player "+std::to_string(a.member+1);
-        if(name.size()>18) name=name.substr(0,15)+"...";
-        const std::string row=(i==m_scrambleChoice ? "> " : "  ")+std::to_string(i+1)+". "+name;
-        text(row,COURSE_VIEW_W+25,180+72*i,BALL_COLORS[a.member%BALL_COLORS.size()],151);
-        text(std::to_string(a.strokes-team.baseStrokes)+" strokes"+(a.holed ? " - Holed!" : ""),
-             COURSE_VIEW_W+65,212+72*i,{220,220,220},151,0.75f);
+        const float y = 180 + 72*i;
+        ui.row(x, y, 450, 67, i==m_scrambleChoice);
+        ui.text(std::to_string(i+1)+". "+name, x+20, y+20, 410, 1, BALL_COLORS[a.member%BALL_COLORS.size()]);
+        ui.text(std::to_string(a.strokes-team.baseStrokes)+" strokes"+(a.holed ? " - Holed!" : ""),
+                x+54, y+51, 375, .75f, Palette::TEXT_DIM);
     }
-    text("Up/Down + Enter, or click a result",COURSE_VIEW_W+25,680,{190,200,210},151,0.75f);
-    text("Numbered markers show saved results.",COURSE_VIEW_W+25,720,{190,200,210},151,0.7f);
+    ui.text("Up/Down + Enter, or click a result", x, 690, 446, .8f, Palette::TEXT_DIM);
+    ui.text("Numbered markers show saved results.", x, 730, 446, .78f, Palette::TEXT_DIM);
 }
 }

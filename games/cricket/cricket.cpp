@@ -6,6 +6,7 @@
 
 #include "cricket.hpp"
 #include "game_lib/high_scores.hpp"
+#include "game_lib/ui.hpp"
 #include "dart/dart_defs.hpp"
 #include "dart/dart_detection.hpp"
 #include "frame/render_queue.hpp"
@@ -27,14 +28,6 @@
 
 static constexpr float  FONT_SIZE       = 30.0f;
 static constexpr float  LARGE_FONT_SIZE = 96.0f;
-
-// Left panel — marks scoreboard
-static constexpr float    LEFT_PANEL_X       = 15.0f;
-static constexpr float    LEFT_PANEL_W       = 495.0f;
-static constexpr float    MARKS_TOP_Y        = 180.0f;
-static constexpr float    MARKS_HEADER_H     = 45.0f;
-static constexpr float    MARKS_ROW_H        = 60.0f;
-static constexpr float    MARKS_LABEL_W      = 60.0f;
 
 // Board segment colors for Cricket states
 static constexpr Color COLOR_CLOSED     = Palette::TEAM0;    // current player closed
@@ -477,7 +470,8 @@ void CricketGame::onDartsCollected()
 
 void CricketGame::render()
 {
-    m_board.enqueueRender(getFrameId());
+    if(m_gameOver) { renderGameOver(); return; }
+    m_board.enqueueRender(getFrameId(), true);
     renderHitMarkers(getFrameId(), m_hitPositions,
                      GameLayout::BOARD_CENTER_X, GameLayout::BOARD_CENTER_Y,
                      GameLayout::BOARD_SCALE);
@@ -493,10 +487,6 @@ void CricketGame::render()
         renderAnnouncementBanner(getFrameId(), m_largeFontId, winnerName, "GAME!");
     }
 
-    if(m_gameOver)
-    {
-        renderGameOver();
-    }
 }
 
 
@@ -506,154 +496,44 @@ void CricketGame::render()
 
 void CricketGame::renderMarksScoreboard()
 {
-    FrameID fid = getFrameId();
-    uint8_t entityCount = static_cast<uint8_t>(m_players.size());
-    float colW = (entityCount > 0)
-        ? (LEFT_PANEL_W - MARKS_LABEL_W) / entityCount
-        : 0.0f;
-
-    // Header — entity name abbreviations (team names or player names)
-    for(uint8_t p = 0; p < entityCount; p++)
+    const UI::Canvas ui{getFrameId(), m_fontId, GameLayout::SIDEBAR_Z};
+    const UI::Canvas large{getFrameId(), m_largeFontId, GameLayout::SIDEBAR_Z};
+    const float col = 390.f / std::max<size_t>(1, m_players.size());
+    large.text("Cricket", 40, 75, 262, .66f);
+    ui.text(m_scoring == CricketScoring::Standard ? "Standard" :
+            m_scoring == CricketScoring::CutThroat ? "Cut-throat" : "No score",
+            498, 80, 187, .95f, Palette::SELECT, UI::Align::Right);
+    ui.box(34, 143, 470, 622, Palette::BG_PANEL);
+    ui.box(114 + col * m_currentPlayerIndex, 143, col, 622, Palette::BG_SELECT);
+    ui.box(114 + col * m_currentPlayerIndex, 143, col, 5, Palette::SELECT);
+    for(size_t i = 0; i < m_players.size(); ++i)
     {
-        std::string name = m_teamsMode
-            ? m_turnTracker.teamName(p)
-            : getPlayerName(getPlayerByIndex(p));
-        bool isCurrent = (p == m_currentPlayerIndex);
-
-        // Truncate name to fit column width
-        TTF_Font* nameFont = getFont(m_fontId);
-        float maxNameW = colW - 12.0f;
-        if(nameFont)
-        {
-            int nameW = 0, nameH = 0;
-            TTF_GetStringSize(nameFont, name.c_str(), 0, &nameW, &nameH);
-            if(static_cast<float>(nameW) > maxNameW && name.length() > 1)
-            {
-                int dotsW = 0;
-                TTF_GetStringSize(nameFont, "...", 0, &dotsW, &nameH);
-                float maxBeforeDots = maxNameW - static_cast<float>(dotsW);
-                while(name.length() > 1)
-                {
-                    name.pop_back();
-                    TTF_GetStringSize(nameFont, name.c_str(), 0, &nameW, &nameH);
-                    if(static_cast<float>(nameW) <= maxBeforeDots) break;
-                }
-                name += "...";
-            }
-        }
-
-        // Column highlight for current player
-        if(isCurrent)
-        {
-            float colX = LEFT_PANEL_X + MARKS_LABEL_W + p * colW;
-            float colH = MARKS_HEADER_H + CRICKET_NUM_TARGETS * MARKS_ROW_H;
-
-            auto bg = std::make_shared<RenderShape>();
-            bg->m_type   = ShapeType::Box;
-            bg->m_color  = {50, 50, 80};
-            bg->m_x      = colX;
-            bg->m_y      = MARKS_TOP_Y;
-            bg->m_z      = GameLayout::SIDEBAR_Z;
-            bg->m_width  = colW;
-            bg->m_height = colH;
-            renderQueueAdd(fid, bg);
-        }
-
-        auto hdr = std::make_shared<RenderText>();
-        hdr->m_text     = name;
-        hdr->m_color    = isCurrent ? Color{255, 255, 255} : Color{160, 160, 160};
-        hdr->m_fontId   = m_fontId;
-        hdr->m_rotation = 0.0f;
-        hdr->m_scaleX   = 1.0f;
-        hdr->m_scaleY   = 1.0f;
-        hdr->m_x        = LEFT_PANEL_X + MARKS_LABEL_W + p * colW + 6.0f;
-        hdr->m_y        = MARKS_TOP_Y + 6.0f;
-        hdr->m_z        = GameLayout::SIDEBAR_Z + 1;
-        renderQueueAdd(fid, hdr);
+        const auto& name = m_teamsMode ? m_turnTracker.teamName(i) : getPlayerName(getPlayerByIndex(i));
+        ui.text(name, 114 + col * (i + .5f), 185, col - 9, .86f,
+                i == m_currentPlayerIndex ? Palette::SELECT : Palette::TEXT_DIM, UI::Align::Center);
     }
-
-    // Rows — one per target
-    for(int t = 0; t < CRICKET_NUM_TARGETS; t++)
+    for(int t = 0; t < CRICKET_NUM_TARGETS; ++t)
     {
-        float rowY = MARKS_TOP_Y + MARKS_HEADER_H + t * MARKS_ROW_H;
-
-        // Row separator line
-        auto line = std::make_shared<RenderShape>();
-        line->m_type   = ShapeType::Box;
-        line->m_color  = {60, 60, 60};
-        line->m_x      = LEFT_PANEL_X;
-        line->m_y      = rowY;
-        line->m_z      = GameLayout::SIDEBAR_Z;
-        line->m_width  = LEFT_PANEL_W;
-        line->m_height = 1.0f;
-        renderQueueAdd(fid, line);
-
-        // Target label
-        std::string label = (m_targets[t] == 0) ? "B" : std::to_string(m_targets[t]);
-
-        auto lbl = std::make_shared<RenderText>();
-        lbl->m_text     = label;
-        lbl->m_color    = {200, 200, 200};
-        lbl->m_fontId   = m_fontId;
-        lbl->m_rotation = 0.0f;
-        lbl->m_scaleX   = 1.0f;
-        lbl->m_scaleY   = 1.0f;
-        lbl->m_x        = LEFT_PANEL_X + 6.0f;
-        lbl->m_y        = rowY + 12.0f;
-        lbl->m_z        = GameLayout::SIDEBAR_Z + 1;
-        renderQueueAdd(fid, lbl);
-
-        // Marks per entity
-        for(uint8_t p = 0; p < entityCount; p++)
+        const float y = 258 + t * 78;
+        ui.box(34, y - 39, 470, 1, Palette::LINE);
+        ui.text(m_targets[t] ? std::to_string(m_targets[t]) : "Bull", 74, y, 65, 1.1f,
+                isNumberClosedByAll(t) ? Palette::TEXT_MUTED : Palette::TEXT, UI::Align::Center);
+        for(size_t i = 0; i < m_players.size(); ++i)
         {
-            uint8_t marks = m_players[p].marks[t];
-            float cellX = LEFT_PANEL_X + MARKS_LABEL_W + p * colW;
-            float cellCenterX = cellX + colW * 0.5f;
-            float cellCenterY = rowY + MARKS_ROW_H * 0.5f;
-
-            if(marks == 0)
+            const int marks = m_players[i].marks[t];
+            if(!marks) continue;
+            const float x = 114 + col * (i + .5f);
+            if(marks >= 3)
             {
-                // No marks — leave blank
+                const Color color = m_firstToClose[t] == static_cast<int>(i) ? Palette::TEAM0 : Palette::CONFIRM;
+                large.text("O", x, y, col - 8, .6f, color, UI::Align::Center);
+                ui.text("X", x, y, col - 12, .94f, color, UI::Align::Center);
             }
-            else if(marks >= 3)
-            {
-                // Closed — blue dot for first to close, green for others
-                Color dotColor = (m_firstToClose[t] == static_cast<int8_t>(p))
-                    ? Color{60, 120, 220} : Color{60, 200, 80};
-
-                auto circle = std::make_shared<RenderShape>();
-                circle->m_type   = ShapeType::Circle;
-                circle->m_color  = dotColor;
-                circle->m_x      = cellCenterX;
-                circle->m_y      = cellCenterY;
-                circle->m_z      = GameLayout::SIDEBAR_Z + 2;
-                circle->m_width  = 24.0f; // diameter
-                circle->m_height = 24.0f;
-                renderQueueAdd(fid, circle);
-            }
-            else
-            {
-                // 1 mark = "/", 2 marks = "X"
-                std::string sym = (marks == 1) ? "/" : "X";
-
-                TTF_Font* font = getFont(m_fontId);
-                int symW = 0, symH = 0;
-                if(font) TTF_GetStringSize(font, sym.c_str(), 0, &symW, &symH);
-
-                auto symText = std::make_shared<RenderText>();
-                symText->m_text     = sym;
-                symText->m_color    = {220, 220, 220};
-                symText->m_fontId   = m_fontId;
-                symText->m_rotation = 0.0f;
-                symText->m_scaleX   = 1.0f;
-                symText->m_scaleY   = 1.0f;
-                symText->m_x        = cellCenterX - symW * 0.5f;
-                symText->m_y        = cellCenterY - symH * 0.5f;
-                symText->m_z        = GameLayout::SIDEBAR_Z + 2;
-                renderQueueAdd(fid, symText);
-            }
+            else ui.text(marks == 1 ? "/" : "X", x, y, col - 8, 1.26f, Palette::TEXT, UI::Align::Center);
         }
     }
+    ui.text("First closed", 45, 817, 194, .85f, Palette::TEAM0);
+    ui.text("Also closed", 490, 817, 200, .85f, Palette::CONFIRM, UI::Align::Right);
 }
 
 
@@ -674,7 +554,7 @@ void CricketGame::renderPointScores()
             : getPlayerName(getPlayerByIndex(i));
 
         std::string scoreStr;
-        Color scoreColor = {255, 255, 255};
+        Color scoreColor = Palette::TEXT;
 
         if(m_scoring == CricketScoring::NoScore)
         {
@@ -690,14 +570,22 @@ void CricketGame::renderPointScores()
             scoreStr = std::to_string(m_players[i].score);
             if(m_scoring == CricketScoring::CutThroat && m_players[i].score > 0)
             {
-                scoreColor = {255, 140, 140};
+                scoreColor = Palette::INVALID;
             }
         }
 
-        entries.push_back({name, scoreStr, scoreColor});
+        ScoreboardEntry entry{name, scoreStr, scoreColor};
+        if(m_scoring != CricketScoring::NoScore)
+        {
+            int closed = 0;
+            for(auto marks : m_players[i].marks) if(marks >= 3) ++closed;
+            entry.detailText = std::to_string(closed) + " of 7 closed";
+        }
+        entries.push_back(entry);
     }
 
-    renderScoreboardPanel(getFrameId(), m_fontId, entries, m_currentPlayerIndex);
+    renderScoreboardPanel(getFrameId(), m_fontId, entries, m_currentPlayerIndex,
+                          m_scoring == CricketScoring::NoScore ? "CLOSED" : "POINTS");
 }
 
 

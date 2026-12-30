@@ -6,6 +6,7 @@
  */
 
 #include "game_lib/entities/dart_board.hpp"
+#include "game_lib/palette.hpp"
 #include "game_lib/components/render_cached_texture.hpp"
 #include "dart/dart_board_geometry.hpp"
 #include "frame/render_queue.hpp"
@@ -22,11 +23,11 @@ static constexpr Color DEFAULT_BOARD_PALETTE[] =
 {
     { 227,  38,  54 },  // DoubleTripleA - Red
     {   0, 129,  55 },  // DoubleTripleB - Green
-    { 255, 234, 196 },  // SingleA       - Cream
-    {  30,  30,  30 },  // SingleB       - Black
+    { 248, 232, 200 },  // SingleA       - Cream
+    {  21,  28,  33 },  // SingleB       - Black
     {   0, 129,  55 },  // OuterBull     - Green
     { 227,  38,  54 },  // InnerBull     - Red
-    {  30,  30,  30 },  // Background    - Black (matches SingleB)
+    Palette::BG_RAISED, // Number ring
 };
 
 // ── Default highlight palette (brighter/lighter versions) ───────────
@@ -50,7 +51,7 @@ static constexpr Color DEFAULT_DIM_PALETTE[] =
     {  28,  28,  28 },  // SingleB       - Very dark gray (was Black)
     {  42,  42,  42 },  // OuterBull     - Darker gray (was Green)
     {  55,  55,  55 },  // InnerBull     - Dark gray  (was Red)
-    {  20,  20,  20 },  // Background    - Dim Black
+    Palette::BG_RAISED, // Number ring
 };
 
 // ── Z-order offsets from configurable base (inner layers render on top) ──
@@ -167,6 +168,7 @@ DartBoard::DartBoard(DartBoard&& other) noexcept
     , m_zBase(other.m_zBase)
     , m_cachedTexture(other.m_cachedTexture)
     , m_textureDirty(other.m_textureDirty)
+    , m_opaque(other.m_opaque)
     , m_texW(other.m_texW)
     , m_texH(other.m_texH)
     , m_texOffsetX(other.m_texOffsetX)
@@ -208,6 +210,7 @@ DartBoard& DartBoard::operator=(DartBoard&& other) noexcept
         m_zBase          = other.m_zBase;
         m_cachedTexture  = other.m_cachedTexture;
         m_textureDirty   = other.m_textureDirty;
+        m_opaque         = other.m_opaque;
         m_texW           = other.m_texW;
         m_texH           = other.m_texH;
         m_texOffsetX     = other.m_texOffsetX;
@@ -335,29 +338,31 @@ void DartBoard::rebuildTexture(FrameID frameId)
     int texWi = static_cast<int>(std::ceil(m_texW));
     int texHi = static_cast<int>(std::ceil(m_texH));
 
-    // Recreate texture if size changed or first time
-    if(m_cachedTexture)
+    // Reuse the render target across dart flashes and changes of turn.
+    if(m_cachedTexture && (m_cachedTexture->w != texWi || m_cachedTexture->h != texHi))
     {
         SDL_DestroyTexture(m_cachedTexture);
         m_cachedTexture = nullptr;
     }
 
-    m_cachedTexture = SDL_CreateTexture(rend, SDL_PIXELFORMAT_RGBA8888,
-                                         SDL_TEXTUREACCESS_TARGET, texWi, texHi);
+    if(!m_cachedTexture)
+        m_cachedTexture = SDL_CreateTexture(rend, SDL_PIXELFORMAT_ARGB8888,
+                                            SDL_TEXTUREACCESS_TARGET, texWi, texHi);
     if(!m_cachedTexture)
     {
         LOG_ERROR(GAME_MANAGER_LOG_ID, "Failed to create board cache texture: {}", SDL_GetError());
         return;
     }
 
-    SDL_SetTextureBlendMode(m_cachedTexture, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureBlendMode(m_cachedTexture, m_opaque ? SDL_BLENDMODE_NONE : SDL_BLENDMODE_BLEND);
 
     // Save and switch render target
     SDL_Texture* prevTarget = SDL_GetRenderTarget(rend);
     SDL_SetRenderTarget(rend, m_cachedTexture);
 
-    // Clear to transparent
-    SDL_SetRenderDrawColor(rend, 0, 0, 0, 0);
+    // Game boards sit on a flat background. Camera overlays still need transparency.
+    const auto bg = Palette::BG;
+    SDL_SetRenderDrawColor(rend, bg.r, bg.g, bg.b, m_opaque ? 255 : 0);
     SDL_RenderClear(rend);
 
     // Local center in texture space
@@ -397,6 +402,19 @@ void DartBoard::rebuildTexture(FrameID frameId)
                           s.m_width, s.m_height,
                           s.m_startAngle, s.m_endAngle,
                           s.m_color.r, s.m_color.g, s.m_color.b);
+    }
+
+    // Bake the stationary number ring once instead of rotating 20 textures per frame.
+    if(m_labelsVisible)
+    {
+        for(const auto& label : m_labels)
+        {
+            if(!label.is_valid()) continue;
+            RenderText text = label.get<RenderText>();
+            text.m_x -= m_texOffsetX;
+            text.m_y -= m_texOffsetY;
+            text.render(frameId);
+        }
     }
 
     // Restore previous render target
@@ -722,12 +740,14 @@ void DartBoard::undimAll()
 
 void DartBoard::showLabels(bool visible)
 {
+    if(m_labelsVisible != visible) m_textureDirty = true;
     m_labelsVisible = visible;
 }
 
 
 void DartBoard::setLabelColor(Color color)
 {
+    m_textureDirty = true;
     m_labelColor = color;
 
     for(size_t i = 0; i < NUM_LABELS; i++)
@@ -743,8 +763,10 @@ void DartBoard::setLabelColor(Color color)
 }
 
 
-void DartBoard::enqueueRender(FrameID frameId)
+void DartBoard::enqueueRender(FrameID frameId, bool opaque)
 {
+    if(opaque != m_opaque) m_textureDirty = true;
+    m_opaque = opaque;
     // Rebuild the cached texture if anything changed
     if(m_textureDirty || !m_cachedTexture)
     {
@@ -762,22 +784,6 @@ void DartBoard::enqueueRender(FrameID frameId)
         ptr->m_width   = m_texW;
         ptr->m_height  = m_texH;
         renderQueueAdd(frameId, ptr);
-    }
-
-    // Labels are still rendered as individual text objects (cached by text cache)
-    if(m_labelsVisible)
-    {
-        for(size_t i = 0; i < NUM_LABELS; i++)
-        {
-            if(!m_labels[i].is_valid())
-            {
-                continue;
-            }
-
-            const RenderText& text = m_labels[i].get<RenderText>();
-            auto ptr = std::make_shared<RenderText>(text);
-            renderQueueAdd(frameId, ptr);
-        }
     }
 }
 

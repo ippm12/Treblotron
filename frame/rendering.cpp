@@ -39,11 +39,12 @@ struct TextCacheKey
     std::string text;
     FontID fontId;
     uint8_t r, g, b;
+    float scale;
 
     bool operator==(const TextCacheKey& o) const
     {
         return text == o.text && fontId == o.fontId
-            && r == o.r && g == o.g && b == o.b;
+            && r == o.r && g == o.g && b == o.b && scale == o.scale;
     }
 };
 
@@ -55,7 +56,7 @@ struct TextCacheKeyHash
         h ^= std::hash<size_t>{}(k.fontId) + 0x9e3779b9 + (h << 6) + (h >> 2);
         h ^= std::hash<uint32_t>{}((uint32_t(k.r) << 16) | (uint32_t(k.g) << 8) | k.b)
              + 0x9e3779b9 + (h << 6) + (h >> 2);
-        return h;
+        return h ^ std::hash<float>{}(k.scale);
     }
 };
 
@@ -257,7 +258,7 @@ Status RenderShape::render(FrameID frameId) const
 
 static Status renderText(FrameID id, const std::string& text, FontID fontId,
                           float x, float y, float rotation,
-                          float scaleX, float scaleY,
+                          float scaleX, float scaleY, float maxWidth, float anchorX, float anchorY,
                           uint8_t r, uint8_t g, uint8_t b)
 {
     SDL_Renderer* rend = getFrameRenderer(id);
@@ -273,7 +274,12 @@ static Status renderText(FrameID id, const std::string& text, FontID fontId,
     }
 
     // Look up in text cache
-    TextCacheKey key{text, fontId, r, g, b};
+    // Software renderers otherwise resample the same static labels every frame.
+    // Keep hardware scaling on GPUs, and bounded, uniform variants for the HUD.
+    const bool cacheScale = rotation == 0 && scaleX == scaleY && scaleX != 1 &&
+                            scaleX >= .25f && scaleX <= 2 &&
+                            SDL_strcmp(SDL_GetRendererName(rend), "software") == 0;
+    TextCacheKey key{text, fontId, r, g, b, cacheScale ? scaleX : 1.0f};
     auto& cache = f_textCaches[id];
     auto it = cache.find(key);
 
@@ -307,6 +313,15 @@ static Status renderText(FrameID id, const std::string& text, FontID fontId,
             return STATUS_ERROR_LIB_CALL;
         }
 
+        if(cacheScale)
+        {
+            const int w = std::max(1, static_cast<int>(std::round(surface->w * scaleX)));
+            const int h = std::max(1, static_cast<int>(std::round(surface->h * scaleY)));
+            auto* scaled = SDL_ScaleSurface(surface, w, h, SDL_SCALEMODE_LINEAR);
+            SDL_DestroySurface(surface);
+            if(!scaled) return STATUS_ERROR_LIB_CALL;
+            surface = scaled;
+        }
         texture = SDL_CreateTextureFromSurface(rend, surface);
         SDL_DestroySurface(surface);
 
@@ -338,7 +353,14 @@ static Status renderText(FrameID id, const std::string& text, FontID fontId,
         cache[key] = TextCacheEntry{texture, texW, texH, f_renderFrameCounter};
     }
 
-    SDL_FRect dstRect = { x, y, texW * scaleX, texH * scaleY };
+    if(cacheScale) scaleX = scaleY = 1;
+    if(maxWidth > 0 && texW * scaleX > maxWidth)
+    {
+        scaleY *= maxWidth / (texW * scaleX);
+        scaleX = maxWidth / texW;
+    }
+    SDL_FRect dstRect = { x - anchorX * texW * scaleX, y - anchorY * texH * scaleY,
+                          texW * scaleX, texH * scaleY };
 
     bool ok;
     if(rotation != 0.0f)
@@ -364,7 +386,7 @@ static Status renderText(FrameID id, const std::string& text, FontID fontId,
 Status RenderText::render(FrameID frameId) const
 {
     return renderText(frameId, m_text, m_fontId,
-        m_x, m_y, m_rotation, m_scaleX, m_scaleY,
+        m_x, m_y, m_rotation, m_scaleX, m_scaleY, m_maxWidth, m_anchorX, m_anchorY,
         m_color.r, m_color.g, m_color.b);
 }
 

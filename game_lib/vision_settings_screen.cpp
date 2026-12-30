@@ -18,6 +18,7 @@
  * free of build-configuration ifdefs.
  */
 
+#include "game_lib/palette.hpp"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_keycode.h>
@@ -129,12 +130,12 @@ namespace
     {
         switch(state)
         {
-            case VisionLinkState::Healthy:       return {70, 200, 100};
-            case VisionLinkState::Degraded:      return {225, 185, 60};
-            case VisionLinkState::Disconnected:  return {225, 80, 70};
+            case VisionLinkState::Healthy:       return Palette::CONFIRM;
+            case VisionLinkState::Degraded:      return Palette::WARNING;
+            case VisionLinkState::Disconnected:  return Palette::INVALID;
             case VisionLinkState::NotApplicable: break;
         }
-        return {120, 120, 130};
+        return Palette::TEXT_MUTED;
     }
 
     const char* linkLabel(VisionLinkState state)
@@ -462,7 +463,7 @@ void GameManager::renderSettings()
         add(t);
     };
 
-    box(0.0f, 0.0f, 1920.0f, 1080.0f, {20, 20, 20}, SETTINGS_OVERLAY_Z);
+    box(0.0f, 0.0f, 1920.0f, 1080.0f, Palette::BG, SETTINGS_OVERLAY_Z);
 
     const std::vector<SettingsRow> rows = visibleRows();
     const DartVisionSettings settings = getVisionSettings();
@@ -471,12 +472,12 @@ void GameManager::renderSettings()
     const float panelH = panelHeight(rows.size());
     const float panelX = (1920.0f - panelW) * 0.5f;
     const float panelY = (1080.0f - panelH) * 0.5f;
-    box(panelX, panelY, panelW, panelH, {50, 50, 55}, SETTINGS_OVERLAY_Z + 1);
+    box(panelX, panelY, panelW, panelH, Palette::BG_PANEL, SETTINGS_OVERLAY_Z + 1);
 
     const char* title = "Vision";
     int titleW = 0, titleH = 0;
     if(barFont) TTF_GetStringSize(barFont, title, 0, &titleW, &titleH);
-    text(title, panelX + (panelW - titleW) * 0.5f, panelY + 26.0f, {200, 200, 200}, m_barFontId);
+    text(title, panelX + (panelW - titleW) * 0.5f, panelY + 26.0f, Palette::TEXT, m_barFontId);
 
     // Live status, so the effect of an edit shows up without leaving the page.
     // A build that does its own inference has no link, and says what it is
@@ -495,16 +496,16 @@ void GameManager::renderSettings()
         add(dot);
 
         text(linkLabel(state),      panelX + 96.0f, panelY + 104.0f, linkColor(state), rowFontId);
-        text(getVisionLinkDetail(), panelX + 96.0f, panelY + 150.0f, {160, 160, 170},  rowFontId);
+        text(getVisionLinkDetail(), panelX + 96.0f, panelY + 150.0f, Palette::TEXT_DIM,  rowFontId);
     }
     else
     {
         const std::string detection = getVisionDetectionStatus();
         text(visionHasDetector() ? "Detecting on this machine" : "Simulated darts - no cameras",
-             panelX + 62.0f, panelY + 104.0f, {160, 160, 170}, rowFontId);
+             panelX + 62.0f, panelY + 104.0f, Palette::TEXT_DIM, rowFontId);
         if(!detection.empty())
         {
-            text(detection.substr(0,detection.find('|')), panelX + 62.0f, panelY + 150.0f, {130, 130, 140}, rowFontId);
+            text(detection.substr(0,detection.find('|')), panelX + 62.0f, panelY + 150.0f, Palette::TEXT_MUTED, rowFontId);
         }
     }
 
@@ -544,10 +545,10 @@ void GameManager::renderSettings()
 
         if(selected)
         {
-            box(rowX, rowY, rowW, rowH - 10.0f, {70, 70, 120}, SETTINGS_OVERLAY_Z + 2);
+            box(rowX, rowY, rowW, rowH - 10.0f, Palette::BG_SELECT, SETTINGS_OVERLAY_Z + 2);
         }
 
-        const Color labelColor = selected ? Color{255, 255, 255} : Color{170, 170, 180};
+        const Color labelColor = selected ? Palette::TEXT : Palette::TEXT_DIM;
 
         int lw = 0, lh = 0;
         if(rowFont) TTF_GetStringSize(rowFont, rowLabel(row), 0, &lw, &lh);
@@ -561,7 +562,7 @@ void GameManager::renderSettings()
         // moves"), not decoration, and on every row they would be noise.
         if(selected && rowIsAdjustable(row)) value = "< " + value + " >";
         text(value, rowX + VALUE_COL, textY,
-             selected ? Color{235, 235, 255} : Color{150, 150, 160}, rowFontId);
+             selected ? Palette::SELECT : Palette::TEXT_DIM, rowFontId);
     }
 
     const float hintsY  = panelY + panelH - PANEL_PAD - HINT_ICON_SIZE;
@@ -574,14 +575,14 @@ void GameManager::renderSettings()
     {
         int hw = 0, hh = 0;
         if(rowFont) TTF_GetStringSize(rowFont, help, 0, &hw, &hh);
-        text(help, panelX + (panelW - hw) * 0.5f, descY, {140, 145, 160}, rowFontId);
+        text(help, panelX + (panelW - hw) * 0.5f, descY, Palette::TEXT_MUTED, rowFontId);
     }
 
     if(!m_settingsStatus.empty())
     {
         int sw = 0, sh = 0;
         if(rowFont) TTF_GetStringSize(rowFont, m_settingsStatus.c_str(), 0, &sw, &sh);
-        text(m_settingsStatus, panelX + (panelW - sw) * 0.5f, statusY, {150, 210, 160}, rowFontId);
+        text(m_settingsStatus, panelX + (panelW - sw) * 0.5f, statusY, Palette::CONFIRM, rowFontId);
     }
 
     // The keyboard covers the panel while typing, so the hints would just be

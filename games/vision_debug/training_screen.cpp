@@ -1,3 +1,4 @@
+#include "game_lib/palette.hpp"
 #include "training_screen.hpp"
 #include "vision/vision.hpp"
 #include "game_lib/game_manager.hpp"
@@ -16,7 +17,7 @@
 namespace
 {
 using training::Event;
-constexpr Color white{245,248,252}, muted{176,190,204}, amber{255,194,101}, green{111,229,191};
+constexpr Color white=Palette::TEXT, muted=Palette::TEXT_DIM, amber=Palette::WARNING, green=Palette::SELECT;
 struct Button
 {
     float x, width;
@@ -137,8 +138,8 @@ void TrainingScreen::render()
         const bool enabled = !busy && (button.event==Event::Reset || press || (main && ready));
         auto box = std::make_shared<RenderShape>();
         box->m_type = ShapeType::Box;
-        box->m_color = !enabled ? Color{57,62,70} : main ? Color{27,108,162} :
-                       button.event==Event::Reset ? Color{121,72,45} : Color{65,78,96};
+        box->m_color = !enabled ? Palette::BG_PANEL : main ? Palette::BG_SELECT :
+                       button.event==Event::Reset ? Color{121,72,45} : Palette::BG_RAISED;
         box->m_x = button.x;
         box->m_y = buttonY;
         box->m_z = 11;

@@ -4,6 +4,7 @@
  * Vision debug screen implementation.
  */
 
+#include "game_lib/palette.hpp"
 #include "vision_debug.hpp"
 #include "vision/vision.hpp"
 #include "detect/wire_calibration.hpp"
@@ -244,7 +245,7 @@ void VisionDebugScreen::render()
     {
         auto text = std::make_shared<RenderText>();
         text->m_text     = "Vision Debug";
-        text->m_color    = {255, 255, 255};
+        text->m_color    = Palette::TEXT;
         text->m_fontId   = m_titleFontId;
         text->m_rotation = 0.0f;
         text->m_scaleX   = 1.0f;
@@ -276,9 +277,9 @@ void VisionDebugScreen::render()
         };
 
         centerLine("Vision Debug is not available in simulation mode.",
-                   WINDOW_H * 0.5f - 30.0f, {220, 220, 230});
+                   WINDOW_H * 0.5f - 30.0f, Palette::TEXT);
         centerLine("Run a build with real cameras to use this screen.",
-                   WINDOW_H * 0.5f + 10.0f, {150, 150, 160});
+                   WINDOW_H * 0.5f + 10.0f, Palette::TEXT_DIM);
 
         std::vector<InputHint> hints;
         hints.push_back({SDLK_ESCAPE, SDL_GAMEPAD_BUTTON_EAST, "back"});
@@ -292,7 +293,7 @@ void VisionDebugScreen::render()
         text->m_fontId = m_bodyFontId;
         text->m_x = x; text->m_y = y; text->m_z = BASE_Z;
         text->m_scaleX = text->m_scaleY = 1;
-        text->m_color = {215,220,225};
+        text->m_color = Palette::TEXT;
         renderQueueAdd(fid,text);
     };
     if(m_displayedPreview)
@@ -330,7 +331,7 @@ void VisionDebugScreen::render()
         timing->m_text=split==std::string::npos ? "Detector loop    waiting for live inference"
                                                : status.substr(split+1);
         timing->m_fontId=m_bodyFontId;
-        timing->m_color={104,236,213};
+        timing->m_color=Palette::SELECT;
         timing->m_scaleX=timing->m_scaleY=1.12f;
         timing->m_x=600;
         timing->m_y=TITLE_Y-4;
@@ -339,10 +340,10 @@ void VisionDebugScreen::render()
         if(split!=std::string::npos) status.resize(split);
         if(!status.empty())
         {
-            Color color = {180, 180, 190};
-            if(status.rfind("Detecting (hand", 0) == 0) color = {240, 220, 100};
-            else if(status.rfind("Detecting", 0) == 0)     color = {120, 220, 140};
-            else if(status.rfind("Removing", 0) == 0)      color = {240, 130, 90};
+            Color color = Palette::TEXT_DIM;
+            if(status.rfind("Detecting (hand", 0) == 0) color = Palette::WARNING;
+            else if(status.rfind("Detecting", 0) == 0)     color = Palette::CONFIRM;
+            else if(status.rfind("Removing", 0) == 0)      color = Palette::INVALID;
 
             const float textX = LEFT_MARGIN;
             const float textY = TITLE_Y + 80.0f;
@@ -357,7 +358,7 @@ void VisionDebugScreen::render()
                     constexpr float padY = 4.0f;
                     auto bg = std::make_shared<RenderShape>();
                     bg->m_type   = ShapeType::Box;
-                    bg->m_color  = {20, 24, 32};
+                    bg->m_color  = Palette::BG_PANEL;
                     bg->m_x      = textX - padX;
                     bg->m_y      = textY - padY;
                     bg->m_width  = static_cast<float>(textW) + 2.0f * padX;
@@ -391,7 +392,7 @@ void VisionDebugScreen::render()
         auto header = std::make_shared<RenderText>();
         header->m_text     = "Tracked Darts   " + std::to_string(m_hitPositions.size())
                            + " / " + std::to_string(DARTS_PER_VISIT);
-        header->m_color    = {200, 200, 200};
+        header->m_color    = Palette::TEXT;
         header->m_fontId   = m_bodyFontId;
         header->m_rotation = 0.0f;
         header->m_scaleX   = 1.0f;
@@ -413,7 +414,7 @@ void VisionDebugScreen::render()
 
             auto text = std::make_shared<RenderText>();
             text->m_text     = line;
-            text->m_color    = {180, 180, 180};
+            text->m_color    = Palette::TEXT_DIM;
             text->m_fontId   = m_bodyFontId;
             text->m_rotation = 0.0f;
             text->m_scaleX   = 1.0f;
@@ -430,7 +431,7 @@ void VisionDebugScreen::render()
         {
             auto empty = std::make_shared<RenderText>();
             empty->m_text     = "No darts detected";
-            empty->m_color    = {100, 100, 100};
+            empty->m_color    = Palette::TEXT_MUTED;
             empty->m_fontId   = m_bodyFontId;
             empty->m_rotation = 0.0f;
             empty->m_scaleX   = 1.0f;
@@ -454,7 +455,7 @@ void VisionDebugScreen::render()
 
             auto text = std::make_shared<RenderText>();
             text->m_text     = buf;
-            text->m_color    = {140, 140, 150};
+            text->m_color    = Palette::TEXT_MUTED;
             text->m_fontId   = m_bodyFontId;
             text->m_rotation = 0.0f;
             text->m_scaleX   = 1.0f;
@@ -477,7 +478,7 @@ void VisionDebugScreen::render()
         }
         auto text = std::make_shared<RenderText>();
         text->m_text = m_rateLabel + "    " + heatmapAge;
-        text->m_color = {200, 200, 210};
+        text->m_color = Palette::TEXT_DIM;
         text->m_fontId = m_bodyFontId;
         text->m_scaleX = text->m_scaleY = 1.0f;
         // Secondary rates sit below the detector timer.

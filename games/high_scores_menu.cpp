@@ -1,10 +1,6 @@
 #include "games/main_menu.hpp"
-#include "game_lib/components/render_shape.hpp"
-#include "game_lib/components/render_text.hpp"
-#include "game_lib/palette.hpp"
-#include "frame/render_queue.hpp"
+#include "game_lib/ui.hpp"
 #include <SDL3/SDL.h>
-#include <SDL3_ttf/SDL_ttf.h>
 #include <algorithm>
 
 namespace
@@ -42,19 +38,7 @@ void MainMenu::renderHighScores()
     auto label = [&](const std::string& value, float x, float y, float width, Color color,
                      float scale = 1.0f, bool title = false) {
         const auto font = title ? m_titleFontId : m_smallFontId;
-        int w = 0, h = 0;
-        if(!TTF_GetStringSize(getFont(font), value.c_str(), 0, &w, &h) || w <= 0) return;
-        scale = std::min(scale, width / w);
-        auto t = std::make_shared<RenderText>();
-        t->m_fontId = font;
-        t->m_text = value;
-        t->m_color = color;
-        t->m_x = x;
-        t->m_y = y - h * scale / 2;
-        t->m_z = 12;
-        t->m_rotation = 0;
-        t->m_scaleX = t->m_scaleY = scale;
-        renderQueueAdd(frame, t);
+        UI::Canvas{frame, font, 11}.text(value, x, y, width, scale, color);
     };
 
     label("High Scores", 150, 85, 770, Palette::TEXT, 1, true);
@@ -65,7 +49,7 @@ void MainMenu::renderHighScores()
     {
         if(m_scoresReadable)
             label("Finish a game or an X01 leg to set the first record.", 150, 220, 1620, Palette::TEXT);
-        m_inputHints.render(frame, m_smallFontId, 150, 862, 12, {
+        m_inputHints.render(frame, m_smallFontId, 150, 945, 12, {
             {SDLK_ESCAPE, SDL_GAMEPAD_BUTTON_EAST, "back"}
         });
         return;
@@ -92,16 +76,8 @@ void MainMenu::renderHighScores()
         const auto& row = rows[i];
         size_t rank = i;
         while(rank && rows[rank - 1].value == row.value) --rank;
-        auto stripe = std::make_shared<RenderShape>();
-        stripe->m_type = ShapeType::Box;
-        stripe->m_x = 150;
-        stripe->m_y = y - 30;
-        stripe->m_width = 1620;
-        stripe->m_height = 60;
-        stripe->m_z = 11;
-        stripe->m_color = rank == 0 ? Palette::BG_SELECT : i % 2 ? Palette::BG_PANEL : Palette::BG_RAISED;
-        renderQueueAdd(frame, stripe);
-
+        UI::Canvas{frame, m_smallFontId, 11}.box(150, y - 30, 1620, 60,
+            rank == 0 ? Palette::BG_SELECT : i % 2 ? Palette::BG_PANEL : Palette::BG_RAISED);
         const auto color = rank == 0 ? Palette::WARNING : Palette::TEXT;
         label(std::to_string(rank + 1), 180, y, 160, color);
         label(row.name, 380, y, 750, Palette::TEXT);
@@ -110,8 +86,8 @@ void MainMenu::renderHighScores()
     }
     if(pages(board) > 1)
         label("Page " + std::to_string(m_boardPage + 1) + " / " + std::to_string(pages(board)),
-              1450, 880, 320, Palette::TEXT_DIM, 0.8f);
-    m_inputHints.render(frame, m_smallFontId, 150, 862, 12, {
+              1450, 970, 320, Palette::TEXT_DIM, 0.8f);
+    m_inputHints.render(frame, m_smallFontId, 150, 945, 12, {
         {SDLK_LEFT, GAMEPAD_ICON_LEFT_STICK, "change board"},
         {SDLK_UP, GAMEPAD_ICON_LEFT_STICK, "change page"},
         {SDLK_ESCAPE, SDL_GAMEPAD_BUTTON_EAST, "back"}

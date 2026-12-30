@@ -1,5 +1,6 @@
 #include "minigolf.hpp"
 #include "game_lib/high_scores.hpp"
+#include "game_lib/ui.hpp"
 #include "game_lib/components/render_shape.hpp"
 #include "game_lib/components/render_text.hpp"
 #include "game_lib/game_helpers.hpp"
@@ -11,8 +12,8 @@
 
 namespace MiniGolf {
 namespace {
-constexpr Color felt{15,48,44}, green{29,82,70}, gold{255,213,111};
-constexpr Color paper{252,250,240}, ink{26,53,51}, muted{173,208,193};
+constexpr Color felt = Palette::BG, green = Palette::BG_SELECT, gold = Palette::WARNING;
+constexpr Color paper{252,250,240}, ink = Palette::BG, muted = Palette::TEXT_DIM;
 constexpr Color red{179,55,48}, blue{42,81,139};
 constexpr SDL_FRect cardButton{GameLayout::RIGHT_PANEL_X,810,GameLayout::RIGHT_PANEL_W,52};
 constexpr SDL_FRect restartButton{660,812,288,62}, menuButton{972,812,288,62};
@@ -44,17 +45,9 @@ struct CardPainter {
     void label(const std::string& value,float x,float cy,float width,float size,Color color,
                bool left=false) const
     {
-        if(value.empty()) return;
-        const auto id=size>28 ? large : font;
-        auto* face=getFont(id);
-        int w=0,h=0;
-        if(!face || !TTF_GetStringSize(face,value.c_str(),0,&w,&h) || !w) return;
-        const float scale=std::min(size/(size>28 ? 64.f : 28.f),width/w);
-        auto t=std::make_shared<RenderText>();
-        t->m_fontId=id; t->m_text=value; t->m_color=color; t->m_z=200;
-        t->m_scaleX=t->m_scaleY=scale; t->m_rotation=0;
-        t->m_x=x+(left ? 0 : (width-w*scale)/2); t->m_y=cy-h*scale/2;
-        renderQueueAdd(frame,t);
+        const UI::Canvas ui{frame, size > 28 ? large : font, 200};
+        ui.text(value, left ? x : x + width / 2, cy, width, size / (size > 28 ? 64.f : 28.f),
+                color, left ? UI::Align::Left : UI::Align::Center);
     }
 
     void mark(float x,float y,int delta,Color background,float diameter) const
@@ -75,7 +68,7 @@ struct CardPainter {
 
     void button(SDL_FRect rect,const std::string& name,bool selected) const
     {
-        box(rect.x,rect.y,rect.w,rect.h,selected ? gold : green);
+        box(rect.x,rect.y,rect.w,rect.h,selected ? Palette::SELECT : green);
         label(name,rect.x,rect.y+rect.h/2,rect.w,27,selected ? ink : paper);
     }
 
@@ -162,19 +155,19 @@ bool MiniGolfGame::handleScorecardClick(float x,float y)
 
 void MiniGolfGame::renderScorecardPanel()
 {
+    CardPainter{getFrameId(),m_fontId,m_largeFontId}.toggle(false);
+    if(m_phase == Phase::ScrambleChoice) return;
     std::vector<ScoreboardEntry> entries;
     for(size_t i=0;i<m_players.size();++i) {
         auto& entry=entries.emplace_back();
         entry.name=competitorName(i);
         const auto score=roundScore(i);
         entry.value=toPar(score.relative);
-        entry.valueColor=m_players[i].ballColor;
-        entry.detailText="Hole "+std::to_string((m_options.startHole+m_currentHole)%HOLES_PER_GAME+1)
-                        +": "+std::to_string(m_players[i].strokes[m_currentHole])
-                        +"     Thru "+std::to_string(score.completed);
+        entry.marker=m_players[i].ballColor;
+        entry.detailText="This hole  " + std::to_string(m_players[i].strokes[m_currentHole])
+                        + "     Thru " + std::to_string(score.completed);
     }
-    renderScoreboardPanel(getFrameId(),m_fontId,entries,m_currentPlayer);
-    CardPainter{getFrameId(),m_fontId,m_largeFontId}.toggle(false);
+    renderScoreboardPanel(getFrameId(),m_fontId,entries,m_currentPlayer,"TO PAR");
 }
 
 void MiniGolfGame::renderScorecard()

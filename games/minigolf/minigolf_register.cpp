@@ -19,6 +19,8 @@ static struct MiniGolfRegistrar
     {
         GameDescriptor desc;
         desc.name        = "Mini Golf";
+        desc.coverPath   = "assets/games/minigolf/cover.svg";
+        desc.caption     = "Putt across themed courses";
         desc.description = "Individual or team putting — angle from bullseye aims, "
                            "distance from bullseye sets power";
         desc.maxPlayers  = MiniGolf::MAX_PLAYERS;

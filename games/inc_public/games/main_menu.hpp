@@ -1,7 +1,7 @@
 /**
  * main_menu.hpp
  *
- * Startup menu screen with a 2-tall card grid that scrolls horizontally.
+ * Startup menu screen with a game shelf and a grid of utilities.
  * Supports game selection with per-game settings, and player management.
  */
 
@@ -9,6 +9,7 @@
 #define MAIN_MENU_HPP
 
 #include "game_lib/game.hpp"
+#include "frame/image.hpp"
 #include "game_lib/high_scores.hpp"
 #include "game_lib/input_hints.hpp"
 #include "game_lib/virtual_keyboard.hpp"
@@ -41,6 +42,7 @@ struct MenuCard
 {
     CardType type;
     size_t   gameIndex;   // index into getRegisteredGames(), only valid for CardType::Game
+    ImageID cover = INVALID_IMAGE_ID;
 };
 
 class MainMenu : public Game
@@ -69,8 +71,9 @@ class MainMenu : public Game
         std::vector<MenuCard> m_cards;
         int m_cursorCol;
         int m_cursorRow;
-        int m_scrollOffset;
-        int m_totalCols;
+        static constexpr int COLUMNS = 4;
+        int m_gameCount = 0;
+        ImageID m_logo = INVALID_IMAGE_ID;
 
         // High scores are reloaded when the card opens.
         std::vector<HighScores::Board> m_boards;
@@ -125,7 +128,7 @@ class MainMenu : public Game
 
         // Helpers
         int  cardIndexAt(int col, int row) const;
-        int  columnCount() const;
+        int  gameRows() const { return (m_gameCount + COLUMNS - 1) / COLUMNS; }
         void openCard();
         void clampCursor();
 

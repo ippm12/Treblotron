@@ -18,6 +18,8 @@ static struct DartfleetRegistrar
     {
         GameDescriptor desc;
         desc.name        = "Dartfleet";
+        desc.coverPath   = "assets/games/dartfleet/cover.svg";
+        desc.caption     = "Sink the opposing fleet";
         desc.description = "Place a hidden fleet of ships and sink the opposing one";
         desc.maxPlayers  = 6;  // up to 3 per team in teams mode
 

@@ -17,6 +17,8 @@ static struct X01Registrar
     {
         GameDescriptor desc;
         desc.name        = "X01";
+        desc.coverPath   = "assets/games/x01/cover.svg";
+        desc.caption     = "Count down to zero";
         desc.description = "Count down to zero";
         desc.maxPlayers  = 6;
         desc.settings.push_back({

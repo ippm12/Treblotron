@@ -40,11 +40,11 @@ static constexpr float KB_ORIGIN_Y  = 480.0f;   // Top of first key row
 static constexpr Color COL_BG          = Palette::BG;
 static constexpr Color COL_KEY_NORMAL  = Palette::BG_RAISED;
 static constexpr Color COL_KEY_SELECT  = Palette::BG_SELECT;
-static constexpr Color COL_KEY_ACTION  = {50, 65, 55};
-static constexpr Color COL_KEY_CONFIRM = {40, 100, 60};
-static constexpr Color COL_KEY_SHIFT   = {80, 80, 60};
+static constexpr Color COL_KEY_ACTION  = Palette::LINE;
+static constexpr Color COL_KEY_CONFIRM = Palette::BG_RAISED;
+static constexpr Color COL_KEY_SHIFT   = Palette::LINE;
 static constexpr Color COL_TEXT_NORMAL = Palette::TEXT_DIM;
-static constexpr Color COL_TEXT_SELECT = Palette::TEXT;
+static constexpr Color COL_TEXT_SELECT = Palette::SELECT;
 static constexpr Color COL_TEXT_BUFFER = Palette::TEXT;
 static constexpr Color COL_CONFIRM_TXT = Palette::CONFIRM;
 
@@ -472,7 +472,7 @@ void VirtualKeyboard::render(FrameID frameId, uint32_t zBase)
             if(key.action == KeyDef::Confirm)
                 bgColor = COL_KEY_CONFIRM;
             else if(key.action == KeyDef::Shift)
-                bgColor = m_shifted ? Color{120, 120, 60} : COL_KEY_SHIFT;
+                bgColor = m_shifted ? Palette::BG_SELECT : COL_KEY_SHIFT;
             else if(key.action == KeyDef::Backspace || key.action == KeyDef::Clear)
                 bgColor = COL_KEY_ACTION;
 

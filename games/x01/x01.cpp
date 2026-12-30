@@ -6,6 +6,7 @@
 
 #include "x01.hpp"
 #include "game_lib/high_scores.hpp"
+#include "game_lib/ui.hpp"
 #include "dart/dart_defs.hpp"
 #include "frame/render_queue.hpp"
 #include "game_lib/game_manager.hpp"
@@ -24,15 +25,6 @@
 
 static constexpr float  FONT_SIZE       = 30.0f;
 static constexpr float  LARGE_FONT_SIZE = 96.0f;
-
-// Left panel — current player detail
-static constexpr float LEFT_PANEL_X      = 15.0f;
-static constexpr float LEFT_NAME_Y       = 180.0f;
-static constexpr float LEFT_SCORE_Y      = 255.0f;
-static constexpr float LEFT_PROGRESS_Y   = 420.0f;
-static constexpr float LEFT_DARTS_Y      = 480.0f;
-static constexpr float LEFT_DART_ROW_H   = 42.0f;
-
 
 /** Check whether a dart segment satisfies an in/out rule. */
 static bool satisfiesRule(X01InOutRule rule, DartSegment segment)
@@ -336,6 +328,7 @@ void X01Game::update(float deltaTime)
 
         if(newScore > 0) missedDouble(score);
         score = newScore;
+        m_turnScoreProgression.push_back(score);
 
         // Check for checkout — wait for dart collection before transitioning
         if(score == 0)
@@ -353,9 +346,6 @@ void X01Game::update(float deltaTime)
             finishVisit();
             continue;
         }
-
-        // Track turn progression
-        m_turnScoreProgression.push_back(score);
 
         // Track and highlight the hit segment
         m_hitSegments.push_back(segment.value());
@@ -459,18 +449,13 @@ void X01Game::onDartsCollected()
 
 void X01Game::render()
 {
-    // Enqueue the dart board (GameManager handles clear/flush/present)
-    m_board.enqueueRender(getFrameId());
+    if(m_gameOver) { renderGameOver(); return; }
+    m_board.enqueueRender(getFrameId(), true);
     renderHitMarkers(getFrameId(), m_hitPositions,
                      GameLayout::BOARD_CENTER_X, GameLayout::BOARD_CENTER_Y,
                      GameLayout::BOARD_SCALE);
     renderRightScoreboard();
     renderLeftPlayerDetail();
-
-    if(m_gameOver)
-    {
-        renderGameOver();
-    }
 }
 
 
@@ -491,7 +476,7 @@ void X01Game::renderRightScoreboard()
         std::string detail;
         if(m_legsToWin > 1)
         {
-            detail += "Legs: " + std::to_string(m_playerLegs[i])
+            detail += "Legs " + std::to_string(m_playerLegs[i])
                     + "/" + std::to_string(m_legsToWin);
         }
         if(m_playerTotalDarts[i] > 0)
@@ -500,174 +485,69 @@ void X01Game::renderRightScoreboard()
             char buf[16];
             snprintf(buf, sizeof(buf), "%.1f", ppr);
             if(!detail.empty()) detail += "   ";
-            detail += std::string("PPR: ") + buf;
+            detail += std::string("PPR ") + buf;
         }
         else
         {
             if(!detail.empty()) detail += "   ";
-            detail += "PPR: -";
+            detail += "PPR -";
         }
         entry.detailText = detail;
 
         entries.push_back(entry);
     }
 
-    renderScoreboardPanel(getFrameId(), m_fontId, entries, m_currentPlayerIndex);
+    renderScoreboardPanel(getFrameId(), m_fontId, entries, m_currentPlayerIndex, "LEFT");
 }
 
 
 void X01Game::renderLeftPlayerDetail()
 {
-    FrameID fid = getFrameId();
-    uint16_t score = m_playerScores[m_currentPlayerIndex];
-    PlayerID pid = getPlayerByIndex(m_currentPlayerIndex);
-    std::string name = getPlayerName(pid);
+    const auto score = m_playerScores[m_currentPlayerIndex];
+    const UI::Canvas ui{getFrameId(), m_fontId, GameLayout::SIDEBAR_Z};
+    const UI::Canvas large{getFrameId(), m_largeFontId, GameLayout::SIDEBAR_Z};
+    constexpr const char* rules[] = {"Any", "Double", "Master"};
+    large.text(std::to_string(static_cast<int>(m_variant)), 46, 80, 175, .73f);
+    ui.text(std::string(rules[static_cast<size_t>(m_outRule)]) + " out", 484, 63, 248, 1, Palette::SELECT, UI::Align::Right);
+    ui.text("Leg " + std::to_string(m_currentLeg) + "   /   First to " + std::to_string(m_legsToWin),
+            484, 105, 254, .86f, Palette::TEXT_DIM, UI::Align::Right);
 
-    // Match info (multi-leg only)
-    if(m_legsToWin > 1)
+    ui.box(40, 162, 450, 274, Palette::BG_PANEL);
+    ui.box(40, 162, 450, 5, Palette::SELECT);
+    ui.text(getPlayerName(getPlayerByIndex(m_currentPlayerIndex)), 66, 219, 398, 1.4f);
+    large.text(std::to_string(score), 61, 323, 392, 1.48f, Palette::SELECT);
+    const bool needsIn = !m_playerStarted[m_currentPlayerIndex];
+    const char* status = m_showBust ? "BUST" : needsIn ?
+        (m_inRule == X01InOutRule::Double ? "DOUBLE TO START" : "DOUBLE OR TREBLE TO START") : "REMAINING";
+    ui.text(status, 68, 402, 393, .82f, m_showBust ? Palette::INVALID : needsIn ? Palette::WARNING : Palette::TEXT_DIM);
+
+    ui.text("THIS VISIT", 47, 498, 220, .86f, Palette::TEXT_DIM);
+    ui.text("Started on " + std::to_string(m_turnStartScore), 483, 498, 228, .86f, Palette::TEXT_DIM, UI::Align::Right);
+    uint16_t previous = m_turnStartScore;
+    std::string path = std::to_string(previous);
+    for(size_t i = 0; i < 3; ++i)
     {
-        std::string legInfo = "Leg " + std::to_string(m_currentLeg)
-                            + "  |  First to " + std::to_string(m_legsToWin);
-        auto legText = std::make_shared<RenderText>();
-        legText->m_text     = legInfo;
-        legText->m_color    = {160, 200, 255};
-        legText->m_fontId   = m_fontId;
-        legText->m_rotation = 0.0f;
-        legText->m_scaleX   = 1.0f;
-        legText->m_scaleY   = 1.0f;
-        legText->m_x        = LEFT_PANEL_X;
-        legText->m_y        = LEFT_NAME_Y - 45.0f;
-        legText->m_z        = GameLayout::SIDEBAR_Z;
-        renderQueueAdd(fid, legText);
+        const float x = 40 + i * 154;
+        const bool hit = i < m_turnScoreProgression.size();
+        ui.box(x, 536, 142, 129, Palette::BG_RAISED);
+        ui.text("D" + std::to_string(i+1), x + 71, 565, 110, .8f, Palette::TEXT_DIM, UI::Align::Center);
+        large.text(hit ? std::to_string(previous - m_turnScoreProgression[i]) : "-",
+                   x + 71, 620, 126, .54f, hit ? Palette::TEXT : Palette::TEXT_MUTED, UI::Align::Center);
+        if(hit)
+        {
+            previous = m_turnScoreProgression[i];
+            path += "   >   " + std::to_string(previous);
+        }
     }
-
-    // Current player name
-    auto nameText = std::make_shared<RenderText>();
-    nameText->m_text     = name;
-    nameText->m_color    = {200, 200, 200};
-    nameText->m_fontId   = m_largeFontId;
-    nameText->m_rotation = 0.0f;
-    nameText->m_scaleX   = 0.6f;
-    nameText->m_scaleY   = 0.6f;
-    nameText->m_x        = LEFT_PANEL_X;
-    nameText->m_y        = LEFT_NAME_Y;
-    nameText->m_z        = GameLayout::SIDEBAR_Z;
-    renderQueueAdd(fid, nameText);
-
-    // Current score (large, native 48pt for crisp rendering)
-    auto scoreText = std::make_shared<RenderText>();
-    scoreText->m_text     = std::to_string(score);
-    scoreText->m_color    = {255, 255, 255};
-    scoreText->m_fontId   = m_largeFontId;
-    scoreText->m_rotation = 0.0f;
-    scoreText->m_scaleX   = 1.0f;
-    scoreText->m_scaleY   = 1.0f;
-    scoreText->m_x        = LEFT_PANEL_X;
-    scoreText->m_y        = LEFT_SCORE_Y;
-    scoreText->m_z        = GameLayout::SIDEBAR_Z;
-    renderQueueAdd(fid, scoreText);
-
-    // BUST indicator (large red text overlaying the score area)
-    if(m_showBust)
-    {
-        auto bustText = std::make_shared<RenderText>();
-        bustText->m_text     = "BUST";
-        bustText->m_color    = {220, 40, 40};
-        bustText->m_fontId   = m_largeFontId;
-        bustText->m_rotation = 0.0f;
-        bustText->m_scaleX   = 1.0f;
-        bustText->m_scaleY   = 1.0f;
-        bustText->m_x        = LEFT_PANEL_X + 180.0f;
-        bustText->m_y        = LEFT_SCORE_Y;
-        bustText->m_z        = GameLayout::SIDEBAR_Z + 1;
-        renderQueueAdd(fid, bustText);
-    }
-
-    // Checkout banner — show only while waiting for dart collection
+    if(m_showBust) path += "   >   Bust";
+    if(m_showBust || !m_turnScoreProgression.empty())
+        ui.text(path, 45, 816, 440, .94f, m_showBust ? Palette::INVALID : Palette::TEXT_DIM);
+    ui.box(40, 679, 450, 90, Palette::BG_PANEL);
+    ui.text("Visit total", 65, 724, 250, 1.07f);
+    large.text(std::to_string(m_turnStartScore - score), 465, 724, 150, .57f, Palette::WARNING, UI::Align::Right);
     if(m_waitingForCollect && score == 0)
-    {
-        PlayerID legWinnerId = getPlayerByIndex(m_legWinnerIndex);
-        std::string winnerName = getPlayerName(legWinnerId);
-        bool isMatchWin = (m_playerLegs[m_legWinnerIndex] >= m_legsToWin);
-        std::string bannerMsg = isMatchWin ? "GAME!" : "LEG!";
-        renderAnnouncementBanner(fid, m_largeFontId, winnerName, bannerMsg);
-    }
-
-    // In-rule indicator: show what the player needs before darts count
-    if(m_inRule != X01InOutRule::Any && !m_playerStarted[m_currentPlayerIndex])
-    {
-        std::string needsText = (m_inRule == X01InOutRule::Double)
-            ? "Needs Double" : "Needs Double/Triple";
-        auto inText = std::make_shared<RenderText>();
-        inText->m_text     = needsText;
-        inText->m_color    = {255, 180, 60};
-        inText->m_fontId   = m_fontId;
-        inText->m_rotation = 0.0f;
-        inText->m_scaleX   = 1.0f;
-        inText->m_scaleY   = 1.0f;
-        inText->m_x        = LEFT_PANEL_X;
-        inText->m_y        = LEFT_SCORE_Y + 105.0f;
-        inText->m_z        = GameLayout::SIDEBAR_Z;
-        renderQueueAdd(fid, inText);
-    }
-
-    // Turn progression: "501 > 481 > 461"
-    std::string progression = std::to_string(m_turnStartScore);
-    for(auto s : m_turnScoreProgression)
-    {
-        progression += " > " + std::to_string(s);
-    }
-
-    auto progText = std::make_shared<RenderText>();
-    progText->m_text     = progression;
-    progText->m_color    = {180, 180, 180};
-    progText->m_fontId   = m_fontId;
-    progText->m_rotation = 0.0f;
-    progText->m_scaleX   = 1.0f;
-    progText->m_scaleY   = 1.0f;
-    progText->m_x        = LEFT_PANEL_X;
-    progText->m_y        = LEFT_PROGRESS_Y;
-    progText->m_z        = GameLayout::SIDEBAR_Z;
-    renderQueueAdd(fid, progText);
-
-    // Per-dart point values
-    uint16_t prev = m_turnStartScore;
-    for(size_t i = 0; i < m_turnScoreProgression.size(); i++)
-    {
-        uint16_t dartPoints = prev - m_turnScoreProgression[i];
-        prev = m_turnScoreProgression[i];
-
-        auto dartText = std::make_shared<RenderText>();
-        dartText->m_text     = "D" + std::to_string(i + 1) + ": " + std::to_string(dartPoints);
-        dartText->m_color    = {200, 200, 200};
-        dartText->m_fontId   = m_fontId;
-        dartText->m_rotation = 0.0f;
-        dartText->m_scaleX   = 1.0f;
-        dartText->m_scaleY   = 1.0f;
-        dartText->m_x        = LEFT_PANEL_X;
-        dartText->m_y        = LEFT_DARTS_Y + i * LEFT_DART_ROW_H;
-        dartText->m_z        = GameLayout::SIDEBAR_Z;
-        renderQueueAdd(fid, dartText);
-    }
-
-    // Turn total
-    if(!m_turnScoreProgression.empty())
-    {
-        uint16_t turnTotal = m_turnStartScore - score;
-        float totalY = LEFT_DARTS_Y + m_turnScoreProgression.size() * LEFT_DART_ROW_H + 12.0f;
-
-        auto totalText = std::make_shared<RenderText>();
-        totalText->m_text     = "Total: " + std::to_string(turnTotal);
-        totalText->m_color    = {255, 220, 100};
-        totalText->m_fontId   = m_fontId;
-        totalText->m_rotation = 0.0f;
-        totalText->m_scaleX   = 1.0f;
-        totalText->m_scaleY   = 1.0f;
-        totalText->m_x        = LEFT_PANEL_X;
-        totalText->m_y        = totalY;
-        totalText->m_z        = GameLayout::SIDEBAR_Z;
-        renderQueueAdd(fid, totalText);
-    }
+        renderAnnouncementBanner(getFrameId(), m_largeFontId, getPlayerName(getPlayerByIndex(m_legWinnerIndex)),
+                                 m_playerLegs[m_legWinnerIndex] >= m_legsToWin ? "GAME!" : "LEG!");
 }
 
 

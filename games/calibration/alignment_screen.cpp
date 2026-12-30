@@ -1,3 +1,4 @@
+#include "game_lib/palette.hpp"
 #include "dart/dart_board_geometry.hpp"
 #include "alignment_screen.hpp"
 #include "calibration.hpp"
@@ -17,7 +18,7 @@
 namespace
 {
 constexpr float left=68, top=132, size=720;
-constexpr Color white{244,247,251}, muted{191,200,213}, amber{255,198,104};
+constexpr Color white=Palette::TEXT, muted=Palette::TEXT_DIM, amber=Palette::WARNING;
 struct Button { float x,y,w; const char* label; SDL_Keycode key; };
 constexpr Button controls[] = {
     {880,478,444,"Accept all    Enter",SDLK_RETURN},
@@ -208,9 +209,8 @@ void AlignmentScreen::render()
         if(value.empty()) return;
         auto line=std::make_shared<RenderText>();
         line->m_fontId=heading ? title : body;
-        int w=0,h=0;
-        TTF_GetStringSize(getFont(line->m_fontId),value.c_str(),0,&w,&h);
-        line->m_scaleX=line->m_scaleY=std::min(1.f,(1840-x)/std::max(1,w));
+        line->m_scaleX=line->m_scaleY=1;
+        line->m_maxWidth=1840-x;
         line->m_color=color;
         line->m_text=std::move(value);
         line->m_rotation=0;
@@ -268,8 +268,7 @@ void AlignmentScreen::render()
         if((worker.valid() && b.key!=SDLK_ESCAPE) || phase==Phase::Saving) continue;
         auto box=std::make_shared<RenderShape>();
         box->m_type=ShapeType::Box;
-        box->m_color=b.key==SDLK_RETURN ? Color{18,119,96} :
-                     b.key==SDLK_S ? Color{24,100,157} : Color{63,77,95};
+        box->m_color=b.key==SDLK_RETURN ? Palette::BG_SELECT : Palette::BG_RAISED;
         box->m_x=b.x; box->m_y=b.y; box->m_z=10;
         box->m_width=b.w; box->m_height=76;
         renderQueueAdd(m_frameId,box);

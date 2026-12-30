@@ -44,6 +44,10 @@ struct GameDescriptor
 
     /** Factory: given the chosen index for each setting, create a Game instance. */
     std::function<GamePtr(const std::vector<size_t>&)> createGame;
+
+    // Optional menu art and short caption. Setup retains the full description.
+    std::string coverPath;
+    std::string caption;
 };
 
 /** Register a game descriptor. Call at startup before the menu is loaded. */
