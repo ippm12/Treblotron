@@ -32,6 +32,7 @@
 #include "game_lib/components/render_shape.hpp"
 #include "game_lib/components/render_text.hpp"
 #include "game_manager_class.hpp"
+#include "game_lib/sound_player.hpp"
 #include "vision/vision.hpp"
 #include "vision/vision_link.hpp"
 #include "vision/vision_settings.hpp"
@@ -615,6 +616,11 @@ void GameManager::renderSettings()
 void GameManager::renderLinkIndicator()
 {
     const VisionLinkState state = getVisionLinkState();
+
+    if(m_lastLink != VisionLinkState::NotApplicable && state != VisionLinkState::NotApplicable &&
+       (state == VisionLinkState::Disconnected) != (m_lastLink == VisionLinkState::Disconnected))
+        interfaceSounds().playEffect(state == VisionLinkState::Disconnected ? "offline" : "online");
+    m_lastLink = state;
 
     // Builds that do their own inference have no link to report on.
     if(state == VisionLinkState::NotApplicable) return;

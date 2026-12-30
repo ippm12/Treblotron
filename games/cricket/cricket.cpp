@@ -41,8 +41,9 @@ static constexpr Color COLOR_THREATENED = Palette::TEAM1;    // opponent closed,
 static constexpr Color COLOR_HIT_FLASH  = {255, 255, 200};  // Dart hit flash (yellow)
 
 
-CricketGame::CricketGame(CricketScoring scoring, bool randomNumbers, bool teamsMode)
+CricketGame::CricketGame(CricketScoring scoring, bool randomNumbers, bool teamsMode, GameAudioOptions audio)
     : Game("Cricket")
+    , m_audio(audio)
     , m_scoring(scoring)
     , m_randomNumbers(randomNumbers)
     , m_teamsMode(teamsMode)
@@ -117,10 +118,37 @@ Status CricketGame::init(FrameID frameId)
     }
 
     updateBoardColors();
+    if(m_audio.effects) m_effects.load("assets/games/cricket/audio/effects", 6, AudioGroup::Effects);
+    if(m_audio.announcer) m_commentator.load("assets/games/cricket/audio/commentator");
+    if(m_audio.crowd) m_crowd.load("assets/games/cricket/audio/crowd", 1, AudioGroup::Crowd);
 
     return STATUS_OK;
 }
 
+
+void CricketGame::playMarks(int target, int previous, int added)
+{
+    if(previous >= 3) return;
+    if(previous + added < 3)
+    {
+        if(previous == 0) m_effects.playVariant("slash");
+        if(previous + added == 2) m_effects.playVariant("cross", 1.0f, previous ? 0.0f : 0.11f);
+        return;
+    }
+
+    const bool triple = added == 3;
+    const bool shut = isNumberClosedByAll(target);
+    m_effects.playEffect(triple ? "triple" : "close");
+    if(shut) m_effects.playEffect("shut", 0.8f, 0.32f);
+    if(m_commentator.queuedSeconds()) return;
+    if(shut) m_commentator.playEffect("off", 1.0f, 0.5f);
+    else if(triple)
+    {
+        m_commentator.playEffect(m_secondTreble ? "three" : "treble", 1.0f, 0.28f);
+        m_secondTreble = !m_secondTreble;
+    }
+    else m_commentator.playEffect("closed", 1.0f, 0.35f);
+}
 
 int CricketGame::findTargetIndex(uint8_t section) const
 {
@@ -320,6 +348,7 @@ void CricketGame::update(float deltaTime)
         // Apply marks
         uint8_t prevMarks = player.marks[targetIdx];
         player.marks[targetIdx] += marksToAdd;
+        playMarks(targetIdx, prevMarks, marksToAdd);
 
         // Track first player to close this target
         if(prevMarks < 3 && player.marks[targetIdx] >= 3 && m_firstToClose[targetIdx] < 0)
@@ -339,9 +368,13 @@ void CricketGame::update(float deltaTime)
             {
                 case CricketScoring::Standard:
                     player.score += scoringHits * faceValue;
+                    m_effects.playVariant("points");
                     break;
 
                 case CricketScoring::CutThroat:
+                    m_effects.playEffect("cut");
+                    if(scoringHits > 1 && !m_commentator.queuedSeconds())
+                        m_commentator.playEffect(scoringHits == 3 ? "sting" : "thanks", 1.0f, 0.32f);
                     for(size_t i = 0; i < m_players.size(); i++)
                     {
                         if(i != m_currentPlayerIndex && m_players[i].marks[targetIdx] < 3)
@@ -402,6 +435,8 @@ void CricketGame::onDartsCollected()
     if(checkWinCondition(m_currentPlayerIndex))
     {
         m_gameOver = true;
+        m_commentator.play("win");
+        m_crowd.playEffect("victory", 1.0f, m_commentator.queuedSeconds());
         m_winnerIndex = m_currentPlayerIndex;
         m_gameOverCursor = 0;
         return;
@@ -655,6 +690,9 @@ void CricketGame::renderPointScores()
 
 void CricketGame::shutdown()
 {
+    m_effects.close();
+    m_commentator.close();
+    m_crowd.close();
     if(m_largeFontId != INVALID_FONT_ID)
     {
         unloadFont(m_largeFontId);

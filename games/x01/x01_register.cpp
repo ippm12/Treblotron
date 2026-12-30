@@ -45,6 +45,7 @@ static struct X01Registrar
             0  // default = Rotate
         });
         desc.settings.push_back({"Announcer", {{"Classic Caller"}, {"Off"}}, 0});
+        desc.settings.push_back({"Crowd", {{"On"}, {"Off"}}, 0});
         desc.createGame = [](const std::vector<size_t>& choices) -> GamePtr {
             static const X01Variant variants[] = {
                 X01Variant::V301, X01Variant::V501,
@@ -76,7 +77,8 @@ static struct X01Registrar
             };
 
             return std::make_shared<X01Game>(variants[varIdx], outRules[outIdx], inOutRules[inIdx],
-                                             legsToWin, startingRules[startIdx], choices.size() < 6 || choices[5] != 1);
+                                             legsToWin, startingRules[startIdx], choices.size() < 6 || choices[5] != 1,
+                                             choices.size() < 7 || choices[6] != 1);
         };
         registerGame(desc);
     }

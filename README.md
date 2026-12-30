@@ -102,16 +102,37 @@ bounce out, mark the misses before signaling collection.
 
 ### Announcers and sound effects
 
+Open **Audio Settings** on the main menu to adjust **Announcers**, **Sound
+Effects**, **Crowd** and **Interface**. Left and right change the selected
+level in 10% steps, down to Off. Levels save automatically in `audio.cfg`.
+Game setup also lets you switch off individual audio categories for that game.
+
+Interface sounds cover menu actions, players and teams, the start of a game,
+and loss or recovery of the detection server connection. Listen for separate
+cues when the board is ready to clear and when pickup is confirmed.
+
 X01's **Classic Caller** announces the visit total as soon as the final dart
 is scored. After pickup, the next player hears “You require …” if they can
 finish in three darts under the selected out rule. Busts and winning darts
-get their own calls.
+get their own calls. The crowd reacts after the call, with stronger applause
+at 100, 140 and 180. A 100+ checkout, a 170 finish and a nine-dart 501 leg
+each have a distinct celebration. A missed double can draw a gasp once per
+visit in Double Out.
+
+**Cricket** uses chalk strokes for marks, a knock for closing, a shutter when
+everyone has closed a number, and different scoring sounds for Standard and
+Cut-throat. The **Pub Commentator** calls special darts and the crowd
+celebrates a win after pickup.
+
+**Dartfleet** uses a clunk for placement, sonar when a fleet is ready and a
+bell at turn changes. Cannon fire leads into a splash, a hull hit or a
+ricochet on a previously hit cell. The **Radio Operator** calls the results.
+Sinking a ship and destroying the fleet have separate sounds.
 
 Mini Golf's **Kiwi Caddie** calls honors and announces each finished hole's
 score relative to par. A long putt, bank shot, bumper or portal finish earns
 “Nice shot!” before the score. A one-stroke finish always gets “Hole in one!”
-All bundled holes are par 3. Both voices are AI-generated with OpenAI Sound and
-play offline. Select **Announcer → Off** in either game's setup to mute it.
+All bundled holes are par 3.
 
 Mini Golf has a separate **Sound effects** setting, on by default. The putter
 tap gets louder with shot power. The cup
@@ -119,6 +140,10 @@ sound varies with the ball's approach (straight in, lip-in or slow drop).
 Impacts and hazards have distinct cues, and entering rough, sand or ice
 plays a single sound. Faster entries into rough use a heavier grass swish.
 An eighth stroke that misses the cup ends with a descending tone.
+
+The bundled announcers and new effects were generated with OpenAI Sound
+and play offline. Each game's WAV files live in `games/<game>/assets/audio/`.
+Shared interface cues live in `assets/audio/interface/`.
 
 ### Bounce-outs and complete misses
 

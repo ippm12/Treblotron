@@ -258,7 +258,7 @@ Status MiniGolfGame::init(FrameID frameId)
     m_options.startHole=m_options.holeCount==9 ? 0 : (m_options.startHole/3%3)*3;
     m_course = selectedCourse(m_courseId,m_options);
     if(m_options.announcer) m_caddie.load("assets/games/minigolf/audio/kiwi-caddie");
-    if(m_options.soundEffects) m_effects.load("assets/games/minigolf/audio/effects", 8);
+    if(m_options.soundEffects) m_effects.load("assets/games/minigolf/audio/effects", 8, AudioGroup::Effects);
 
     m_world = std::make_unique<PhysicsWorld>();
     m_world->setPixelsPerMeter(WORLD_PIXELS_PER_METER);

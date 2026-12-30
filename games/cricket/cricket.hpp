@@ -10,6 +10,7 @@
 #define CRICKET_HPP
 
 #include "game_lib/game.hpp"
+#include "game_lib/sound_player.hpp"
 #include "game_lib/game_helpers.hpp"
 #include "game_lib/entities/dart_board.hpp"
 #include <string>
@@ -37,7 +38,7 @@ class CricketGame : public Game
     public:
         CricketGame(CricketScoring scoring = CricketScoring::Standard,
                     bool randomNumbers = false,
-                    bool teamsMode = false);
+                    bool teamsMode = false, GameAudioOptions audio = {});
         ~CricketGame() override = default;
 
         Status init(FrameID frameId) override;
@@ -59,6 +60,12 @@ class CricketGame : public Game
         void renderPointScores();
         void renderGameOver();
 
+        GameAudioOptions m_audio;
+        SoundPlayer m_effects;
+        SoundPlayer m_commentator;
+        SoundPlayer m_crowd;
+        bool m_secondTreble = false;
+        void playMarks(int target, int previous, int added);
         void updateBoardColors();
         int  findTargetIndex(uint8_t section) const;
         bool isNumberClosedByAll(int targetIdx) const;

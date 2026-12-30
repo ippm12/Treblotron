@@ -14,6 +14,7 @@
 #include "common_inc.hpp"
 #include "frame/frame.hpp"
 #include "game_lib/game.hpp"
+#include "vision/vision_link.hpp"
 #include "game_lib/input_hints.hpp"
 #include "game_lib/virtual_keyboard.hpp"
 
@@ -132,6 +133,9 @@ class GameManager
         VirtualKeyboard m_settingsKeyboard;          // gamepad path only
 
         bool m_resumeCollection = false;
+        bool m_collectionReady = false;
+        void collectDarts(Game& game);
+        VisionLinkState m_lastLink = VisionLinkState::NotApplicable;
 
         // Factory to recreate current game for restart (nullopt = no restart)
         std::function<GamePtr()> m_gameFactory;

@@ -1,5 +1,8 @@
 #include "minigolf.hpp"
 #include "x01.hpp"
+#include "cricket.hpp"
+#include "dartfleet.hpp"
+#include "games/main_menu.hpp"
 #include "game_lib/game_registry.hpp"
 #include "players/players.hpp"
 #include <SDL3/SDL.h>
@@ -13,6 +16,186 @@ static void expectClips(SoundPlayer& player, std::initializer_list<const char*> 
     for(auto name : names) bytes += static_cast<int>(player.m_clips.at(name).size());
     assert(SDL_GetAudioStreamQueued(player.m_streams.front()) == bytes);
     assert(SDL_ClearAudioStream(player.m_streams.front()));
+}
+
+static void expectEffect(SoundPlayer& sound, const char* name, size_t stream = 0, float delay = 0)
+{
+    auto* queue = sound.m_streams.at(stream);
+    int bytes = static_cast<int>(sound.m_clips.at(name).size());
+    int queued = SDL_GetAudioStreamQueued(queue);
+    assert(std::abs(queued - bytes - static_cast<int>(delay * 96000)) <= 2);
+    assert(SDL_ClearAudioStream(queue));
+}
+
+static void testMixer()
+{
+    auto& ui = interfaceSounds();
+    assert(ui.load("assets/audio/interface", 4, AudioGroup::Interface));
+    assert(SDL_PauseAudioDevice(ui.m_device));
+    setAudioLevel(AudioGroup::Interface, 6);
+    MainMenu menu;
+    menu.m_cards.push_back({CardType::Audio, 0});
+    menu.openCard();
+    expectClips(ui, {"select"});
+    assert(menu.m_settingChoices.size() == 4 && menu.m_settingChoices[3] == 6);
+    menu.m_settingsCursor = 3;
+    menu.onGamepadButton(SDL_GAMEPAD_BUTTON_DPAD_LEFT, true);
+    assert(SDL_GetAudioStreamGain(ui.m_streams[0]) == 0.5f);
+    expectClips(ui, {"move-a"});
+    loadAudioSettings();
+    assert(audioLevel(AudioGroup::Interface) == 5);
+    menu.onKeyDown(SDLK_RIGHT);
+    expectClips(ui, {"move-b"});
+    setAudioLevel(AudioGroup::Interface, 0);
+    assert(!ui.playEffect("invalid"));
+    expectClips(ui, {});
+    setAudioLevel(AudioGroup::Interface, 6);
+    menu.onKeyDown(SDLK_ESCAPE);
+    expectClips(ui, {"back"});
+    ui.close();
+}
+
+static void testCrowd()
+{
+    X01Game game;
+    assert(game.init(INVALID_FRAME_ID) == STATUS_OK);
+    auto& crowd = game.m_crowd;
+    auto& caller = game.m_caller;
+    assert(SDL_PauseAudioDevice(crowd.m_device));
+    assert(SDL_PauseAudioDevice(caller.m_device));
+    auto visit = [&](int points, int remaining, const char* clip, int previousDarts = 12) {
+        game.m_waitingForCollect = false;
+        game.m_turnStartScore = points + remaining;
+        game.m_playerScores[0] = remaining;
+        game.m_legDarts[0] = previousDarts;
+        game.m_throwsRemaining = 0;
+        game.finishVisit();
+        assert(caller.queuedSeconds() > 0);
+        if(clip) expectEffect(crowd, clip, 0, caller.queuedSeconds());
+        else expectClips(crowd, {});
+        assert(SDL_ClearAudioStream(caller.m_streams.front()));
+    };
+    visit(99, 302, nullptr);
+    visit(100, 301, "hundred-a");
+    visit(139, 262, "hundred-b");
+    visit(140, 261, "big-a");
+    visit(180, 221, "maximum-a");
+    visit(40, 0, "leg");
+    game.m_playerLegs[0] = 1;
+    visit(40, 0, "match");
+    visit(100, 0, "checkout");
+    visit(170, 0, "fish");
+    visit(141, 0, "nine", 6);
+    game.m_waitingForCollect = false;
+    game.m_throwsRemaining = 3;
+    game.m_turnStartScore = game.m_playerScores[0] = 40;
+    game.onMissedThrow();
+    expectClips(crowd, {"gasp-a"});
+    game.onMissedThrow();
+    expectClips(crowd, {});
+    game.onDartPositionCalculated(-90, .60f);
+    game.update(0);
+    expectEffect(crowd, "bust-a", 0, caller.queuedSeconds());
+    game.shutdown();
+}
+
+static void testCricket()
+{
+    CricketGame game;
+    assert(game.init(INVALID_FRAME_ID) == STATUS_OK);
+    auto& fx = game.m_effects;
+    auto& voice = game.m_commentator;
+    assert(SDL_PauseAudioDevice(fx.m_device));
+    assert(SDL_PauseAudioDevice(voice.m_device));
+    assert(SDL_PauseAudioDevice(game.m_crowd.m_device));
+    auto hit = [&](float radius) {
+        game.onDartPositionCalculated(-90, radius);
+        game.update(0);
+    };
+    hit(.8f);
+    expectClips(fx, {"slash-a"});
+    hit(.8f);
+    expectClips(fx, {"cross-a"});
+    hit(.8f);
+    expectClips(fx, {"close"});
+    expectEffect(voice, "closed", 0, .35f);
+    game.onDartsCollected();
+    game.onMissedThrow();
+    game.onDartsCollected();
+    hit(.8f);
+    expectClips(fx, {"points-a"});
+    game.m_scoring = CricketScoring::CutThroat;
+    hit(.6f);
+    expectClips(fx, {"cut"});
+    expectEffect(voice, "sting", 0, .32f);
+    game.onDartsCollected();
+    for(auto& mark : game.m_players[1].marks) mark = 3;
+    game.m_players[1].marks[game.findTargetIndex(20)] = 0;
+    game.m_scoring = CricketScoring::NoScore;
+    hit(.6f);
+    expectClips(fx, {"triple"});
+    expectEffect(fx, "shut", 1, .32f);
+    expectEffect(voice, "off", 0, .5f);
+    expectClips(game.m_crowd, {});
+    game.onDartsCollected();
+    expectEffect(game.m_crowd, "victory", 0, voice.queuedSeconds());
+    expectClips(voice, {"win"});
+    game.shutdown();
+}
+
+static void testFleet()
+{
+    DartfleetGame game(false, FleetSize::Default, FleetSize::Default, VolleySize::Three);
+    assert(game.init(INVALID_FRAME_ID) == STATUS_OK);
+    auto& fx = game.m_effects;
+    auto& radio = game.m_operator;
+    assert(SDL_PauseAudioDevice(fx.m_device));
+    assert(SDL_PauseAudioDevice(radio.m_device));
+    game.m_phase = DartfleetPhase::PlacementTeam0;
+    for(int i = 0; i < 3; ++i)
+    {
+        game.onPlacementConfirmShip();
+        expectClips(fx, {"place"});
+    }
+    game.onPlacementFinishTeam();
+    expectClips(fx, {"ready"});
+    game.m_phase = DartfleetPhase::PlayerTurn;
+    game.m_attackingTeam = 0;
+    game.m_throwsRemainingInVolley = 3;
+    auto& ships = game.m_teams[1].ships;
+    auto& ship = ships[0];
+    game.polarToBoardPixels(1, 0, 0, ship.centerX, ship.centerY);
+    ship.centerX -= ship.cells[0].localOffsetX;
+    game.processDart({0, 0});
+    expectClips(fx, {"cannon-a"});
+    expectEffect(fx, "hit-a", 1, .20f);
+    expectEffect(radio, "hit-a", 0, .55f);
+    game.processDart({0, 0});
+    expectClips(fx, {"cannon-b"});
+    expectEffect(fx, "ricochet", 1, .20f);
+    expectClips(radio, {});
+    game.onMissedThrow();
+    expectClips(fx, {"cannon-a"});
+    expectEffect(fx, "miss-a", 1, .20f);
+    expectEffect(radio, "miss-a", 0, .75f);
+    game.onDartsCollected();
+    expectEffect(fx, "turn", 0, .18f);
+    game.m_attackingTeam = 0;
+    for(auto& cell : ship.cells) cell.hit = true;
+    ship.cells[0].hit = false;
+    game.processDart({0, 0});
+    expectClips(fx, {"cannon-b"});
+    expectEffect(fx, "sink", 1, .20f);
+    expectEffect(radio, "battleship", 0, .85f);
+    assert(ship.sunk);
+    ship.cells[0].hit = ship.sunk = false;
+    ships[1].sunk = ships[2].sunk = true;
+    game.processDart({0, 0});
+    expectClips(fx, {"cannon-a"});
+    expectEffect(fx, "victory", 1, .20f);
+    expectEffect(radio, "victory", 0, 1.1f);
+    assert(game.m_phase == DartfleetPhase::GameOver);
+    game.shutdown();
 }
 
 static void testCaller()
@@ -374,6 +557,10 @@ int main()
     assert(initializeFrameModule() == STATUS_OK);
     assert(initializePlayersModule() == STATUS_OK);
     for(const char* name : {"One", "Two"}) assert(createPlayer(name) != INVALID_PLAYER_ID);
+    testMixer();
+    testCrowd();
+    testCricket();
+    testFleet();
     testCaller();
     testCaddie();
     testHoleScores();
@@ -381,10 +568,10 @@ int main()
     testConcurrentPlayback();
     for(const auto& desc : getRegisteredGames())
     {
-        if(desc.name != "Mini Golf" && desc.name != "X01") continue;
+        if(desc.name != "Mini Golf" && desc.name != "X01" && desc.name != "Dartfleet" && desc.name != "Cricket") continue;
         std::vector<size_t> choices;
         for(const auto& setting : desc.settings)
-            choices.push_back(setting.name == "Announcer" || setting.name == "Sound effects" ? 1 : setting.defaultIndex);
+            choices.push_back(setting.name == "Announcer" || setting.name == "Crowd" || setting.name == "Sound effects" ? 1 : setting.defaultIndex);
         auto silent = desc.createGame(choices);
         assert(silent && silent->init(INVALID_FRAME_ID) == STATUS_OK);
         assert(!SDL_WasInit(SDL_INIT_AUDIO));
@@ -392,5 +579,5 @@ int main()
     }
     shutdownPlayersModule();
     shutdownFrameModule();
-    std::cout << "PASS announcer clips, visit timing, checkout rules, golf reactions and sound effects\n";
+    std::cout << "PASS mixer, X01 caller and crowd, Cricket, Dartfleet and Mini Golf audio\n";
 }

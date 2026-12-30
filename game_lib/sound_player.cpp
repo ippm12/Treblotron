@@ -3,10 +3,16 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <limits>
+#include <array>
+#include <fstream>
 
 namespace
 {
 constexpr SDL_AudioSpec format{SDL_AUDIO_S16, 1, 48000};
+
+using Levels = std::array<int, static_cast<size_t>(AudioGroup::Count)>;
+constexpr Levels defaults{10, 8, 6, 6};
+Levels levels = defaults;
 
 std::vector<uint8_t> loadWav(const std::string& path)
 {
@@ -27,9 +33,40 @@ std::vector<uint8_t> loadWav(const std::string& path)
 }
 }
 
-bool SoundPlayer::load(const std::string& assetDirectory, std::size_t voices)
+SoundPlayer& interfaceSounds()
+{
+    static SoundPlayer sounds;
+    return sounds;
+}
+
+void loadAudioSettings()
+{
+    std::ifstream file(appDataPath("audio.cfg"));
+    levels = defaults;
+    Levels saved{};
+    for(auto& level : saved)
+        if(!(file >> level) || level < 0 || level > 10) return;
+    levels = saved;
+}
+
+int audioLevel(AudioGroup group)
+{
+    return levels.at(static_cast<size_t>(group));
+}
+
+void setAudioLevel(AudioGroup group, int level)
+{
+    level = std::clamp(level, 0, 10);
+    if(audioLevel(group) == level) return;
+    levels.at(static_cast<size_t>(group)) = level;
+    std::ofstream file(appDataPath("audio.cfg"));
+    for(int value : levels) file << value << '\n';
+}
+
+bool SoundPlayer::load(const std::string& assetDirectory, std::size_t voices, AudioGroup group)
 {
     close();
+    m_group = group;
     if(!voices) return false;
     const auto root = appAssetPath(assetDirectory);
     char** files = SDL_GlobDirectory(root.c_str(), "*.wav", 0, nullptr);
@@ -73,6 +110,7 @@ void SoundPlayer::close()
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
     }
     m_clips.clear();
+    m_useSecond.clear();
 }
 
 bool SoundPlayer::has(const std::string& name) const
@@ -87,11 +125,12 @@ bool SoundPlayer::play(const std::string& name)
 
 bool SoundPlayer::playSequence(const std::vector<std::string>& names)
 {
-    if(!ready() || names.empty()) return false;
+    if(!ready() || !audioLevel(m_group) || names.empty()) return false;
     // Never announce half a score if a file is missing.
     for(const auto& name : names)
         if(!has(name)) return false;
     auto* stream = m_streams.front();
+    if(!SDL_SetAudioStreamGain(stream, audioLevel(m_group) / 10.0f)) return false;
     for(const auto& name : names)
     {
         const auto& clip = m_clips.at(name);
@@ -100,13 +139,29 @@ bool SoundPlayer::playSequence(const std::vector<std::string>& names)
     return SDL_FlushAudioStream(stream);
 }
 
-bool SoundPlayer::playEffect(const std::string& name, float gain)
+float SoundPlayer::queuedSeconds() const
 {
-    if(!ready()) return false;
+    if(!ready()) return 0.0f;
+    return std::max(0, SDL_GetAudioStreamQueued(m_streams.front())) /
+           static_cast<float>(format.freq * sizeof(int16_t));
+}
+
+bool SoundPlayer::playVariant(const std::string& base, float gain, float delaySeconds)
+{
+    auto& second = m_useSecond[base];
+    if(!playEffect(base + (second ? "-b" : "-a"), gain, delaySeconds))
+        return playEffect(base + (second ? "-a" : "-b"), gain, delaySeconds);
+    second = !second;
+    return true;
+}
+
+bool SoundPlayer::playEffect(const std::string& name, float gain, float delaySeconds)
+{
+    if(!ready() || !audioLevel(m_group)) return false;
     const auto clip = m_clips.find(name);
     if(clip == m_clips.end()) return false;
 
-    // Start immediately. If all voices are busy, replace the shortest tail.
+    // If all voices are busy, replace the shortest tail.
     SDL_AudioStream* next = nullptr;
     int shortest = std::numeric_limits<int>::max();
     for(auto* stream : m_streams)
@@ -119,7 +174,17 @@ bool SoundPlayer::playEffect(const std::string& name, float gain)
     }
     if(!next || (shortest && !SDL_ClearAudioStream(next))) return false;
     const auto& data = clip->second;
-    return SDL_SetAudioStreamGain(next, std::clamp(gain, 0.0f, 1.0f)) &&
-           SDL_PutAudioStreamData(next, data.data(), static_cast<int>(data.size())) &&
+    gain = std::clamp(gain, 0.0f, 1.0f) * audioLevel(m_group) / 10.0f;
+    if(!SDL_SetAudioStreamGain(next, gain)) return false;
+    // Schedule on the audio clock, even when the game stops updating at victory.
+    static constexpr int16_t silence[4096]{};
+    int frames = static_cast<int>(std::clamp(delaySeconds, 0.0f, 30.0f) * format.freq);
+    while(frames > 0)
+    {
+        const int count = std::min(frames, static_cast<int>(std::size(silence)));
+        if(!SDL_PutAudioStreamData(next, silence, count * sizeof(int16_t))) return false;
+        frames -= count;
+    }
+    return SDL_PutAudioStreamData(next, data.data(), static_cast<int>(data.size())) &&
            SDL_FlushAudioStream(next);
 }

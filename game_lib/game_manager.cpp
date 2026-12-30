@@ -14,6 +14,7 @@
 #include "frame/frame.hpp"
 #include "frame/render_queue.hpp"
 #include "game_lib/game_helpers.hpp"
+#include "game_lib/sound_player.hpp"
 #include "game_lib/game_manager.hpp"
 #include "game_lib/components/render_shape.hpp"
 #include "game_lib/components/render_text.hpp"
@@ -326,6 +327,9 @@ Status GameManager::initialize()
     }
 #endif
 
+    loadAudioSettings();
+    interfaceSounds().load("assets/audio/interface", 4, AudioGroup::Interface);
+    m_lastLink = VisionLinkState::NotApplicable;
     m_initialized = true;
 
     LOG_INFO(GAME_MANAGER_LOG_ID, "Game Manager initialized");
@@ -351,6 +355,8 @@ void GameManager::shutdown()
         m_currentGame->shutdown();
         m_currentGame = nullptr;
     }
+
+    interfaceSounds().close();
 
     // Unload input hint icons
     m_inputHints.shutdown();
@@ -423,6 +429,7 @@ Status GameManager::loadGame(GamePtr game, std::function<GamePtr()> restartFacto
     m_paused = false;
     m_pauseCursor = 0;
     m_pauseStatus.clear();
+    m_collectionReady = false;
     m_gameFactory = restartFactory;
 
     // Load new game
@@ -439,7 +446,11 @@ Status GameManager::loadGame(GamePtr game, std::function<GamePtr()> restartFacto
 
         // Every playable game (including Restart) has a factory. Discard
         // the menu or last player's visit before routing any new events.
-        if(m_gameFactory) resetVisionDarts();
+        if(m_gameFactory)
+        {
+            resetVisionDarts();
+            interfaceSounds().playEffect("start");
+        }
 
         // Connect vision callbacks to the new game
         setVisionCallbacks(
@@ -448,7 +459,7 @@ Status GameManager::loadGame(GamePtr game, std::function<GamePtr()> restartFacto
                 if(!m_paused) game->onDartPositionCalculated(angle, normalizedRadius);
             },
             [this,game]() {
-                if(!m_paused) game->onDartsCollected();
+                if(!m_paused) collectDarts(*game);
                 else {
                     // Remember a completed pickup while paused, but never forfeit an active turn.
                     m_resumeCollection = game->awaitingCollection();
@@ -526,6 +537,21 @@ Status GameManager::restartCurrentGame()
 }
 
 
+void GameManager::collectDarts(Game& game)
+{
+    const bool waiting = game.awaitingCollection();
+    const auto before = game.getBarInfo();
+    game.onDartsCollected();
+    // An early pickup can also end a partial visit. Ignore duplicate hand signals.
+    const bool early = before.state == GameState::PlayerTurn &&
+                       game.getBarInfo().throwsRemaining > before.throwsRemaining;
+    if((waiting && !game.awaitingCollection()) || early)
+    {
+        interfaceSounds().playEffect("collected", 0.55f);
+        m_collectionReady = false;
+    }
+}
+
 void GameManager::tick()
 {
     if(!m_initialized)
@@ -548,7 +574,7 @@ void GameManager::tick()
     if(!m_paused && m_resumeCollection && m_currentGame)
     {
         m_resumeCollection = false;
-        m_currentGame->onDartsCollected();
+        collectDarts(*m_currentGame);
     }
     tickVision(deltaTime);
 
@@ -572,7 +598,11 @@ void GameManager::tick()
         }
         else
         {
-            enqueueBar(m_currentGame->getBarInfo());
+            const auto info = m_currentGame->getBarInfo();
+            const bool ready = info.state == GameState::CollectDarts;
+            if(ready && !m_collectionReady) interfaceSounds().playEffect("collect", 0.45f);
+            m_collectionReady = ready;
+            enqueueBar(info);
         }
 
 #ifdef TREBLOTRON_SHOW_FPS
@@ -620,6 +650,12 @@ void GameManager::handlePauseKey(uint32_t keycode)
     auto options = buildPauseOptions(hasRestart,m_currentGame);
     uint8_t optionCount = static_cast<uint8_t>(options.size());
     if(m_pauseCursor>=optionCount) m_pauseCursor=0;
+    if(keycode == SDLK_UP || keycode == SDLK_DOWN) interfaceSounds().playVariant("move");
+    if(keycode == SDLK_ESCAPE) interfaceSounds().playEffect("back");
+    if((keycode == SDLK_RETURN || keycode == SDLK_KP_ENTER) &&
+       options[m_pauseCursor].action != PauseAction::ConfirmEmpty &&
+       options[m_pauseCursor].action != PauseAction::Restart)
+        interfaceSounds().playEffect("select");
 
     switch(keycode)
     {

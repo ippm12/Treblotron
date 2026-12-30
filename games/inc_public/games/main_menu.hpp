@@ -30,6 +30,7 @@ enum class CardType
     VisionDebug,
     TrainingCapture,
     Game,
+    Audio,
     Exit
 };
 
@@ -69,6 +70,7 @@ class MainMenu : public Game
         int m_totalCols;
 
         // Game settings sub-screen
+        bool                m_audioSettings = false;
         size_t              m_selectedGameIndex;
         std::vector<size_t> m_settingChoices;
         int                 m_settingsCursor;  // 0..N-1 = settings, N = Start button

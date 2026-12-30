@@ -12,6 +12,7 @@
 #define DARTFLEET_HPP
 
 #include "game_lib/game.hpp"
+#include "game_lib/sound_player.hpp"
 #include "game_lib/game_helpers.hpp"
 #include "game_lib/entities/dart_board.hpp"
 #include "game_lib/input_hints.hpp"
@@ -102,7 +103,7 @@ class DartfleetGame : public Game
 {
     public:
         DartfleetGame(bool teamsMode, FleetSize team0Size, FleetSize team1Size,
-                      VolleySize volleySize);
+                      VolleySize volleySize, GameAudioOptions audio = {});
         ~DartfleetGame() override = default;
 
         Status init(FrameID frameId) override;
@@ -135,6 +136,11 @@ class DartfleetGame : public Game
                                  float& outX, float& outY) const;
 
         // ── Play phase ─────────────────────────────────────────────────
+        enum class Shot { Miss, Ricochet, Hit, Sunk, Victory };
+        void playShot(Shot shot);
+        GameAudioOptions m_audio;
+        SoundPlayer m_effects;
+        SoundPlayer m_operator;
         void processDart(const DartPosition& pos);
         void advanceTurn();
         bool currentDefenderAllSunk() const;

@@ -42,6 +42,8 @@ static struct DartfleetRegistrar
             0  // default = Salvo
         });
 
+        desc.settings.push_back({"Announcer", {{"Radio Operator"}, {"Off"}}, 0});
+        desc.settings.push_back({"Sound effects", {{"On"}, {"Off"}}, 0});
         desc.createGame = [](const std::vector<size_t>& choices) -> GamePtr {
             bool teamsMode = (choices.size() >= 1 && choices[0] == 1);
 
@@ -62,7 +64,10 @@ static struct DartfleetRegistrar
             FleetSize  team1Size  = (choices.size() >= 3) ? pickSize(choices[2])   : FleetSize::Default;
             VolleySize volleySize = (choices.size() >= 4) ? pickVolley(choices[3]) : VolleySize::Salvo;
 
-            return std::make_shared<DartfleetGame>(teamsMode, team0Size, team1Size, volleySize);
+            GameAudioOptions audio;
+            audio.announcer = choices.size() <= 4 || choices[4] != 1;
+            audio.effects = choices.size() <= 5 || choices[5] != 1;
+            return std::make_shared<DartfleetGame>(teamsMode, team0Size, team1Size, volleySize, audio);
         };
         registerGame(desc);
     }

@@ -45,7 +45,7 @@ static bool satisfiesRule(X01InOutRule rule, DartSegment segment)
 
 
 X01Game::X01Game(X01Variant variant, X01InOutRule outRule, X01InOutRule inRule,
-                 uint8_t legsToWin, X01StartingPlayer startingPlayer, bool announcer)
+                 uint8_t legsToWin, X01StartingPlayer startingPlayer, bool announcer, bool crowd)
     : Game("X01")
     , m_variant(variant)
     , m_outRule(outRule)
@@ -53,6 +53,7 @@ X01Game::X01Game(X01Variant variant, X01InOutRule outRule, X01InOutRule inRule,
     , m_legsToWin(legsToWin)
     , m_startingPlayer(startingPlayer)
     , m_announcerEnabled(announcer)
+    , m_crowdEnabled(crowd)
     , m_fontId(INVALID_FONT_ID)
     , m_largeFontId(INVALID_FONT_ID)
     , m_board()
@@ -97,9 +98,11 @@ Status X01Game::init(FrameID frameId)
 
     // Initialize leg tracking
     m_playerLegs.assign(getPlayerCount(), 0);
+    m_legDarts.assign(getPlayerCount(), 0);
     m_legStartPlayer = 0;
     m_currentLeg = 1;
 
+    if(m_crowdEnabled) m_crowd.load("assets/games/x01/audio/crowd", 1, AudioGroup::Crowd);
     if(m_announcerEnabled) m_caller.load("assets/games/x01/audio/classic-caller");
     return STATUS_OK;
 }
@@ -150,16 +153,47 @@ void X01Game::announceNumber(uint16_t points, bool checkoutPrompt)
     m_caller.playSequence(clips);
 }
 
+void X01Game::missedDouble(uint16_t before)
+{
+    if(m_outRule != X01InOutRule::Double || m_gasped || !m_playerStarted[m_currentPlayerIndex]) return;
+    if(before != 50 && (before < 2 || before > 40 || before % 2)) return;
+    m_gasped = true;
+    if(m_throwsRemaining == 0) m_lastDartMissedDouble = true;
+    else m_crowd.playVariant("gasp", 0.8f, m_caller.queuedSeconds());
+}
+
 void X01Game::finishVisit()
 {
     if(m_waitingForCollect) return;
     m_waitingForCollect = true;
-    m_throwsRemaining = 0;
     const auto remaining = m_playerScores[m_currentPlayerIndex];
-    if(m_showBust) m_caller.play("bust");
+    const auto points = m_turnStartScore - remaining;
+    // Unused darts in a non-winning visit still count against a perfect leg.
+    auto& darts = m_legDarts[m_currentPlayerIndex];
+    darts += remaining == 0 ? 3 - m_throwsRemaining : 3;
+    m_throwsRemaining = 0;
+    if(m_showBust)
+    {
+        m_caller.play("bust");
+        m_crowd.playVariant("bust", 1.0f, m_caller.queuedSeconds());
+    }
     else if(remaining == 0)
-        m_caller.play(m_playerLegs[m_currentPlayerIndex] >= m_legsToWin ? "match" : "leg");
-    else announceNumber(m_turnStartScore - remaining, false);
+    {
+        const bool match = m_playerLegs[m_currentPlayerIndex] >= m_legsToWin;
+        m_caller.play(match ? "match" : "leg");
+        const char* cheer = match ? "match" : "leg";
+        if(m_variant == X01Variant::V501 && darts == 9) cheer = "nine";
+        else if(points == 170) cheer = "fish";
+        else if(points >= 100) cheer = "checkout";
+        m_crowd.playEffect(cheer, 1.0f, m_caller.queuedSeconds());
+    }
+    else
+    {
+        announceNumber(points, false);
+        const char* reaction = points == 180 ? "maximum" : points >= 140 ? "big" :
+                               points >= 100 ? "hundred" : m_lastDartMissedDouble ? "gasp" : nullptr;
+        if(reaction) m_crowd.playVariant(reaction, 1.0f, m_caller.queuedSeconds());
+    }
 }
 
 
@@ -213,6 +247,7 @@ void X01Game::update(float deltaTime)
             // throw, record the marker on the surround, score unchanged.
             LOG_INFO(GAME_MANAGER_LOG_ID, "X01: Miss (off-board) for 0 points");
             m_throwsRemaining--;
+            missedDouble(score);
             m_statusText = "Waiting for Throw";
             m_hitPositions.push_back(pos);
             m_turnScoreProgression.push_back(score);
@@ -288,7 +323,7 @@ void X01Game::update(float deltaTime)
             continue;
         }
 
-        // Apply score
+        if(newScore > 0) missedDouble(score);
         score = newScore;
 
         // Check for checkout — wait for dart collection before transitioning
@@ -341,6 +376,7 @@ void X01Game::onDartsCollected()
     m_blinkTimer = 0.0f;
     m_blinkOn = true;
     m_waitingForCollect = false;
+    m_gasped = m_lastDartMissedDouble = false;
     m_showBust = false;
 
     // Check if current player checked out (score == 0)
@@ -380,6 +416,7 @@ void X01Game::onDartsCollected()
         // Reset scores and in-rule tracking
         uint16_t startScore = static_cast<uint16_t>(m_variant);
         m_playerScores.assign(getPlayerCount(), startScore);
+        m_legDarts.assign(getPlayerCount(), 0);
         bool startedByDefault = (m_inRule == X01InOutRule::Any);
         m_playerStarted.assign(getPlayerCount(), startedByDefault);
 
@@ -626,6 +663,7 @@ void X01Game::renderLeftPlayerDetail()
 void X01Game::shutdown()
 {
     m_caller.close();
+    m_crowd.close();
     if(m_largeFontId != INVALID_FONT_ID)
     {
         unloadFont(m_largeFontId);
@@ -688,6 +726,7 @@ void X01Game::onMissedThrow()
     m_statusText = "Waiting for Throw";
     if(m_currentPlayerIndex < m_playerScores.size())
     {
+        missedDouble(m_playerScores[m_currentPlayerIndex]);
         m_turnScoreProgression.push_back(m_playerScores[m_currentPlayerIndex]);
     }
     if(m_throwsRemaining == 0) finishVisit();

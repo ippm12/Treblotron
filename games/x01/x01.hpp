@@ -48,7 +48,7 @@ class X01Game : public Game
                         X01InOutRule inRule  = X01InOutRule::Any,
                         uint8_t legsToWin = 1,
                         X01StartingPlayer startingPlayer = X01StartingPlayer::Rotate,
-                        bool announcer = true);
+                        bool announcer = true, bool crowd = true);
         ~X01Game() override = default;
 
         Status init(FrameID frameId) override;
@@ -73,7 +73,12 @@ class X01Game : public Game
         void announceNumber(uint16_t points, bool checkoutPrompt);
         bool canCheckOut(uint16_t score) const;
 
+        void missedDouble(uint16_t before);
         SoundPlayer m_caller;
+        SoundPlayer m_crowd;
+        bool m_gasped = false;
+        bool m_lastDartMissedDouble = false;
+        std::vector<uint32_t> m_legDarts;
 
         X01Variant        m_variant;
         X01InOutRule      m_outRule;
@@ -81,6 +86,7 @@ class X01Game : public Game
         uint8_t           m_legsToWin;
         X01StartingPlayer m_startingPlayer;
         bool         m_announcerEnabled;
+        bool         m_crowdEnabled;
         FontID       m_fontId;
         FontID       m_largeFontId;
         DartBoard    m_board;

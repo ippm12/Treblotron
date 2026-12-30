@@ -168,6 +168,13 @@ static void testDartfleet(VolleySize volley, int budget)
 static void testMissControls()
 {
     assert(initializeGameManager() == STATUS_OK);
+    auto& ui = interfaceSounds();
+    assert(ui.ready() && SDL_PauseAudioDevice(ui.m_device));
+    auto expectCue = [&](const char* name) {
+        assert(SDL_GetAudioStreamQueued(ui.m_streams[0]) == static_cast<int>(ui.m_clips.at(name).size()));
+        assert(SDL_ClearAudioStream(ui.m_streams[0]));
+        for(auto* stream : ui.m_streams) assert(SDL_GetAudioStreamQueued(stream) == 0);
+    };
     auto game = std::make_shared<X01Game>();
     assert(loadGame(game) == STATUS_OK);
     tickGameManager();
@@ -198,14 +205,19 @@ static void testMissControls()
     assert(game->awaitingCollection() && !game->canMarkMiss());
     assert(SDL_PushEvent(&pad) && pollFrames());
     assert(game->awaitingCollection());
+    tickGameManager();
+    tickGameManager();
+    expectCue("collect");
     // Recover a false leftover without restarting the game.
     key.type=SDL_EVENT_KEY_DOWN;
     for(auto code : {SDLK_ESCAPE,SDLK_DOWN,SDLK_RETURN}) {
         key.key.key=code;
         assert(SDL_PushEvent(&key) && pollFrames());
     }
+    expectCue("move-a");
     tickGameManager();
     tickGameManager();
+    expectCue("collected");
     assert(game->getBarInfo().playerName=="Two");
     assert(game->getBarInfo().throwsRemaining == 3 && game->canMarkMiss());
     // Exercise scorecard press, repeat and release through the frame and manager.
@@ -239,6 +251,7 @@ static void testMissControls()
 
 int main()
 {
+    assert(SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy"));
     assert(initializeFrameModule() == STATUS_OK);
     assert(initializePlayersModule() == STATUS_OK);
     for(const char* name : {"One", "Two"}) assert(createPlayer(name) != INVALID_PLAYER_ID);

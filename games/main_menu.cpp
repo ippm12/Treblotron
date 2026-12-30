@@ -14,12 +14,14 @@
 #include "vision_debug.hpp"
 #include "training_screen.hpp"
 #include "game_lib/game_registry.hpp"
+#include "game_lib/sound_player.hpp"
 #include "game_lib/game_manager.hpp"
 #include "game_lib/components/render_shape.hpp"
 #include "game_lib/components/render_text.hpp"
 #include "frame/render_queue.hpp"
 #include "players/players.hpp"
 
+#include <algorithm>
 #include <SDL3/SDL_keycode.h>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL.h>
@@ -137,6 +139,7 @@ Status MainMenu::init(FrameID frameId)
         m_cards.push_back({CardType::Game, i});
     }
 
+    m_cards.push_back({CardType::Audio, 0});
     m_cards.push_back({CardType::Exit, 0});
 
     m_totalCols = columnCount();
@@ -240,6 +243,14 @@ bool MainMenu::isPauseable() const
 
 void MainMenu::onKeyDown(uint32_t keycode)
 {
+    if(!m_renaming && !m_renamingTeam)
+    {
+        if(keycode == SDLK_UP || keycode == SDLK_DOWN ||
+           ((keycode == SDLK_LEFT || keycode == SDLK_RIGHT) &&
+            m_state != MenuState::PlayerSettings && !(m_state == MenuState::GameSettings && m_audioSettings)))
+            interfaceSounds().playVariant("move");
+        if(keycode == SDLK_ESCAPE) interfaceSounds().playEffect("back");
+    }
     switch(m_state)
     {
         case MenuState::CardGrid:       handleCardGridKey(keycode);       break;
@@ -378,12 +389,32 @@ void MainMenu::clampCursor()
 }
 
 
+static GameDescriptor audioSettings()
+{
+    GameDescriptor desc;
+    desc.name = "Audio Settings";
+    desc.description = "Changes apply to every game and save automatically.";
+    for(const char* name : {"Announcers", "Sound Effects", "Crowd", "Interface"})
+    {
+        const auto group = static_cast<AudioGroup>(desc.settings.size());
+        GameSetting row{name, {{"Off"}}, static_cast<size_t>(audioLevel(group))};
+        for(int level = 10; level <= 100; level += 10)
+            row.options.push_back({std::to_string(level) + "%"});
+        desc.settings.push_back(row);
+    }
+    return desc;
+}
+
 void MainMenu::openCard()
 {
     int idx = cardIndexAt(m_cursorCol, m_cursorRow);
     if(idx < 0) return;
 
     const MenuCard& card = m_cards[idx];
+#ifdef TREBLOTRON_USE_SIM
+    if(card.type != CardType::Calibration)
+#endif
+        interfaceSounds().playEffect("select");
     if(card.type == CardType::PlayerSettings)
     {
         m_state = MenuState::PlayerSettings;
@@ -401,6 +432,7 @@ void MainMenu::openCard()
     else if(card.type == CardType::Calibration)
     {
 #ifdef TREBLOTRON_USE_SIM
+        interfaceSounds().playEffect("invalid");
         m_showSimWarning = true;
 #else
         loadGame(std::make_shared<AlignmentScreen>());
@@ -431,11 +463,12 @@ void MainMenu::openCard()
     else
     {
         m_state = MenuState::GameSettings;
+        m_audioSettings = card.type == CardType::Audio;
         m_selectedGameIndex = card.gameIndex;
 
         // Initialize setting choices to defaults
-        auto desc = getRegisteredGames()[m_selectedGameIndex];
-    if(desc.updateSettings) desc.updateSettings(desc.settings,m_settingChoices);
+        auto desc = m_audioSettings ? audioSettings() : getRegisteredGames()[m_selectedGameIndex];
+        if(desc.updateSettings) desc.updateSettings(desc.settings,m_settingChoices);
         m_settingChoices.clear();
         for(const auto& setting : desc.settings)
         {
@@ -600,6 +633,11 @@ void MainMenu::renderCardGrid()
             {
                 cardTitle = "Vision Debug";
                 cardDesc  = "AI model output & dart tracking";
+            }
+            else if(card.type == CardType::Audio)
+            {
+                cardTitle = "Audio Settings";
+                cardDesc = "Voice, effects, crowd and interface";
             }
             else if(card.type == CardType::Exit)
             {
@@ -891,10 +929,18 @@ void MainMenu::handleGameSettingsKey(uint32_t keycode)
         return;
     }
 
-    auto desc = getRegisteredGames()[m_selectedGameIndex];
+    auto desc = m_audioSettings ? audioSettings() : getRegisteredGames()[m_selectedGameIndex];
     if(desc.updateSettings) desc.updateSettings(desc.settings,m_settingChoices);
     int settingCount = static_cast<int>(desc.settings.size());
-    int totalRows = settingCount + 1;  // settings + Start button
+    int totalRows = settingCount + 1;
+    if(m_audioSettings && m_settingsCursor < settingCount && (keycode == SDLK_LEFT || keycode == SDLK_RIGHT))
+    {
+        auto& level = m_settingChoices[m_settingsCursor];
+        level = std::clamp(static_cast<int>(level) + (keycode == SDLK_LEFT ? -1 : 1), 0, 10);
+        setAudioLevel(static_cast<AudioGroup>(m_settingsCursor), static_cast<int>(level));
+        interfaceSounds().playVariant("move");
+        return;
+    }
 
     switch(keycode)
     {
@@ -934,6 +980,12 @@ void MainMenu::handleGameSettingsKey(uint32_t keycode)
         case SDLK_KP_ENTER:
             if(m_settingsCursor == settingCount)
             {
+                if(m_audioSettings)
+                {
+                    interfaceSounds().playEffect("select");
+                    m_state = MenuState::CardGrid;
+                    return;
+                }
                 if(visionHasDetector() && !alignment::scoringReady())
                 {
                     m_state=MenuState::CardGrid;
@@ -943,6 +995,7 @@ void MainMenu::handleGameSettingsKey(uint32_t keycode)
                 // Check if there are any players
                 if(getPlayerCount() == 0)
                 {
+                    interfaceSounds().playEffect("invalid");
                     m_showNoPlayersWarning = true;
                     return;
                 }
@@ -953,6 +1006,7 @@ void MainMenu::handleGameSettingsKey(uint32_t keycode)
                     if(desc.settings[s].name == "Teams" && m_settingChoices[s] > 0
                        && getTeamCount() == 0)
                     {
+                        interfaceSounds().playEffect("invalid");
                         m_showNoTeamsWarning = true;
                         return;
                     }
@@ -982,7 +1036,7 @@ void MainMenu::handleGameSettingsKey(uint32_t keycode)
 void MainMenu::renderGameSettings()
 {
     FrameID fid = getFrameId();
-    auto desc = getRegisteredGames()[m_selectedGameIndex];
+    auto desc = m_audioSettings ? audioSettings() : getRegisteredGames()[m_selectedGameIndex];
     if(desc.updateSettings) desc.updateSettings(desc.settings,m_settingChoices);
     int settingCount = static_cast<int>(desc.settings.size());
 
@@ -1085,7 +1139,7 @@ void MainMenu::renderGameSettings()
         }
 
         auto btnText = std::make_shared<RenderText>();
-        btnText->m_text     = "Start Game";
+        btnText->m_text     = m_audioSettings ? "Done" : "Start Game";
         btnText->m_color    = isSelected ? Palette::CONFIRM : Palette::TEXT_DIM;
         btnText->m_fontId   = m_cardFontId;
         btnText->m_rotation = 0.0f;
@@ -1387,6 +1441,7 @@ void MainMenu::handlePlayerSettingsKey(uint32_t keycode)
                 {
                     if(!newName.empty() && isPlayerNameTaken(newName, pid))
                     {
+                        interfaceSounds().playEffect("invalid");
                         m_showDuplicateNameWarning = true;
                     }
                     else if(!newName.empty())
@@ -1404,6 +1459,7 @@ void MainMenu::handlePlayerSettingsKey(uint32_t keycode)
                 {
                     if(!newName.empty() && isTeamNameTaken(newName, tid))
                     {
+                        interfaceSounds().playEffect("invalid");
                         m_showDuplicateNameWarning = true;
                     }
                     else if(!newName.empty())
@@ -1439,6 +1495,7 @@ void MainMenu::handlePlayerSettingsKey(uint32_t keycode)
                     {
                         if(isPlayerNameTaken(m_renameBuffer, pid))
                         {
+                            interfaceSounds().playEffect("invalid");
                             m_showDuplicateNameWarning = true;
                         }
                         else
@@ -1483,6 +1540,7 @@ void MainMenu::handlePlayerSettingsKey(uint32_t keycode)
                     {
                         if(isTeamNameTaken(m_teamRenameBuffer, tid))
                         {
+                            interfaceSounds().playEffect("invalid");
                             m_showDuplicateNameWarning = true;
                         }
                         else
@@ -1538,7 +1596,8 @@ void MainMenu::handlePlayerSettingsKey(uint32_t keycode)
                         if(getTeamByIndex(t) == currentTeam)
                         {
                             uint8_t prevIdx = (t == 0) ? teamCount - 1 : t - 1;
-                            setPlayerTeam(pid, getTeamByIndex(prevIdx));
+                            const Status status = setPlayerTeam(pid, getTeamByIndex(prevIdx));
+                            interfaceSounds().playEffect(status == STATUS_OK ? "team" : "invalid");
                             break;
                         }
                     }
@@ -1558,7 +1617,8 @@ void MainMenu::handlePlayerSettingsKey(uint32_t keycode)
                         if(getTeamByIndex(t) == currentTeam)
                         {
                             uint8_t nextIdx = (t + 1) % teamCount;
-                            setPlayerTeam(pid, getTeamByIndex(nextIdx));
+                            const Status status = setPlayerTeam(pid, getTeamByIndex(nextIdx));
+                            interfaceSounds().playEffect(status == STATUS_OK ? "team" : "invalid");
                             break;
                         }
                     }
@@ -1587,7 +1647,8 @@ void MainMenu::handlePlayerSettingsKey(uint32_t keycode)
             }
             else if(onAddPlayer)
             {
-                createPlayer(generateUniquePlayerName());
+                const auto player = createPlayer(generateUniquePlayerName());
+                interfaceSounds().playEffect(player != INVALID_PLAYER_ID ? "join" : "invalid");
             }
             else if(onTeamRow)
             {
@@ -1610,7 +1671,8 @@ void MainMenu::handlePlayerSettingsKey(uint32_t keycode)
             }
             else if(onAddTeam)
             {
-                createTeam(generateUniqueTeamName());
+                const auto team = createTeam(generateUniqueTeamName());
+                interfaceSounds().playEffect(team != INVALID_TEAM_ID ? "team" : "invalid");
             }
             break;
         case SDLK_DELETE:
@@ -1655,6 +1717,7 @@ void MainMenu::handlePlayerSettingsKey(uint32_t keycode)
                     TeamID tid = getTeamByIndex(t);
                     if(getPlayerIndicesForTeam(tid).empty())
                     {
+                        interfaceSounds().playEffect("invalid");
                         m_showEmptyTeamWarning = true;
                         return;
                     }

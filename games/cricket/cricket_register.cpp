@@ -34,6 +34,9 @@ static struct CricketRegistrar
             {{"Off"}, {"On"}},
             0  // default = Off
         });
+        desc.settings.push_back({"Announcer", {{"Pub Commentator"}, {"Off"}}, 0});
+        desc.settings.push_back({"Sound effects", {{"On"}, {"Off"}}, 0});
+        desc.settings.push_back({"Crowd", {{"On"}, {"Off"}}, 0});
         desc.createGame = [](const std::vector<size_t>& choices) -> GamePtr {
             static const CricketScoring scoringModes[] = {
                 CricketScoring::Standard,
@@ -45,7 +48,11 @@ static struct CricketRegistrar
             bool randomNums   = (choices.size() >= 2 && choices[1] == 1);
             bool teamsMode    = (choices.size() >= 3 && choices[2] == 1);
 
-            return std::make_shared<CricketGame>(scoringModes[scoringIdx], randomNums, teamsMode);
+            GameAudioOptions audio;
+            audio.announcer = choices.size() <= 3 || choices[3] != 1;
+            audio.effects = choices.size() <= 4 || choices[4] != 1;
+            audio.crowd = choices.size() <= 5 || choices[5] != 1;
+            return std::make_shared<CricketGame>(scoringModes[scoringIdx], randomNums, teamsMode, audio);
         };
         registerGame(desc);
     }

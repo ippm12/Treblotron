@@ -90,8 +90,9 @@ static constexpr Color COLOR_HEADER_DIM  = Palette::TEXT_DIM;
 // ============================================================================
 
 DartfleetGame::DartfleetGame(bool teamsMode, FleetSize team0Size, FleetSize team1Size,
-                             VolleySize volleySize)
+                             VolleySize volleySize, GameAudioOptions audio)
     : Game("Dartfleet")
+    , m_audio(audio)
     , m_teamsMode(teamsMode)
     , m_volleySize(volleySize)
     , m_boardLeft()
@@ -166,6 +167,8 @@ Status DartfleetGame::init(FrameID frameId)
     m_shipSunkTimer     = 0.0f;
     m_pulseOn           = true;
     m_pulseTimer        = 0.0f;
+    if(m_audio.effects) m_effects.load("assets/games/dartfleet/audio/effects", 8, AudioGroup::Effects);
+    if(m_audio.announcer) m_operator.load("assets/games/dartfleet/audio/operator");
 
     return STATUS_OK;
 }
@@ -192,6 +195,8 @@ bool DartfleetGame::isPauseable() const
 
 void DartfleetGame::shutdown()
 {
+    m_effects.close();
+    m_operator.close();
     m_inputHints.shutdown();
 
     if(m_largeFontId != INVALID_FONT_ID) { unloadFont(m_largeFontId); m_largeFontId = INVALID_FONT_ID; }
@@ -373,6 +378,8 @@ void DartfleetGame::update(float deltaTime)
                 m_phase                   = DartfleetPhase::PlayerTurn;
                 m_phaseTimer              = 0.0f;
                 m_throwsRemainingInVolley = volleySizeFor(m_attackingTeam);
+                m_effects.playEffect("turn");
+                m_operator.playEffect("incoming", 1.0f, 0.35f);
                 m_statusText              = "Waiting for Throw";
             }
             break;
@@ -636,7 +643,12 @@ void DartfleetGame::onPlacementConfirmShip()
 {
     uint8_t teamIdx = placingTeamFromPhase(m_phase);
     if(m_activeShipIdx >= NUM_SHIPS) return;
-    if(!isShipPlacementValid(teamIdx, m_activeShipIdx)) return;
+    if(!isShipPlacementValid(teamIdx, m_activeShipIdx))
+    {
+        interfaceSounds().playEffect("invalid");
+        return;
+    }
+    m_effects.playEffect("place");
     m_activeShipIdx++;
 }
 
@@ -646,11 +658,15 @@ void DartfleetGame::onPlacementFinishTeam()
     uint8_t teamIdx = placingTeamFromPhase(m_phase);
 
     // All three ships must be confirmed and individually valid.
-    if(m_activeShipIdx < NUM_SHIPS) return;
     for(uint8_t i = 0; i < NUM_SHIPS; i++)
     {
-        if(!isShipPlacementValid(teamIdx, i)) return;
+        if(m_activeShipIdx < NUM_SHIPS || !isShipPlacementValid(teamIdx, i))
+        {
+            interfaceSounds().playEffect("invalid");
+            return;
+        }
     }
+    m_effects.playEffect("ready");
 
     if(m_phase == DartfleetPhase::PlacementTeam0)
     {
@@ -796,6 +812,34 @@ void DartfleetGame::shipCellWorldCenter(const DartfleetShip& s, uint8_t cellInde
 // Play phase
 // ============================================================================
 
+void DartfleetGame::playShot(Shot shot)
+{
+    m_effects.playVariant("cannon", 0.75f);
+    constexpr float impact = 0.20f;
+    switch(shot)
+    {
+        case Shot::Miss:
+            m_effects.playVariant("miss", 1.0f, impact);
+            if(!m_operator.queuedSeconds()) m_operator.playVariant("miss", 1.0f, 0.75f);
+            break;
+        case Shot::Ricochet:
+            m_effects.playEffect("ricochet", 1.0f, impact);
+            break;
+        case Shot::Hit:
+            m_effects.playVariant("hit", 1.0f, impact);
+            if(!m_operator.queuedSeconds()) m_operator.playVariant("hit", 1.0f, 0.55f);
+            break;
+        case Shot::Sunk:
+            m_effects.playEffect("sink", 1.0f, impact);
+            m_operator.playEffect(m_lastSunkShipIdx == 0 ? "battleship" : "sunk", 1.0f, 0.85f);
+            break;
+        case Shot::Victory:
+            m_effects.playEffect("victory", 1.0f, impact);
+            m_operator.playEffect("victory", 1.0f, 1.1f);
+            break;
+    }
+}
+
 void DartfleetGame::processDart(const DartPosition& pos)
 {
     uint8_t defender = (m_attackingTeam == 0) ? 1 : 0;
@@ -804,12 +848,12 @@ void DartfleetGame::processDart(const DartPosition& pos)
     polarToBoardPixels(defender, pos.angle, pos.normalizedRadius, wx, wy);
 
     bool registered = false;
+    Shot shot = Shot::Miss;
     auto& dst = m_teams[defender];
 
     for(uint8_t shipIdx = 0; shipIdx < dst.ships.size(); shipIdx++)
     {
         auto& ship = dst.ships[shipIdx];
-        if(ship.sunk) continue;
 
         // Transform world point into ship-local space.
         float dx = wx - ship.centerX;
@@ -822,13 +866,19 @@ void DartfleetGame::processDart(const DartPosition& pos)
         for(uint8_t cellIdx = 0; cellIdx < ship.cells.size(); cellIdx++)
         {
             auto& cell = ship.cells[cellIdx];
-            if(cell.hit) continue;
 
             float ddx = std::fabs(lx - cell.localOffsetX);
             float ddy = std::fabs(ly - cell.localOffsetY);
             float half = ship.cellSize * 0.5f;
             if(ddx <= half && ddy <= half)
             {
+                if(ship.sunk || cell.hit)
+                {
+                    // Still a miss for scoring. Check adjacent cells on a shared edge.
+                    shot = Shot::Ricochet;
+                    continue;
+                }
+                shot = Shot::Hit;
                 cell.hit = true;
                 registered = true;
 
@@ -837,6 +887,7 @@ void DartfleetGame::processDart(const DartPosition& pos)
                 for(const auto& cc : ship.cells) if(!cc.hit) { allHit = false; break; }
                 if(allHit)
                 {
+                    shot = Shot::Sunk;
                     ship.sunk = true;
                     m_lastSunkTeamIdx = defender;
                     m_lastSunkShipIdx = shipIdx;
@@ -864,6 +915,7 @@ void DartfleetGame::processDart(const DartPosition& pos)
     // darts are dropped on the floor.
     if(currentDefenderAllSunk())
     {
+        playShot(Shot::Victory);
         m_winnerTeamIdx     = m_attackingTeam;
         m_gameOverCursor    = 0;
         m_phase             = DartfleetPhase::GameOver;
@@ -871,6 +923,8 @@ void DartfleetGame::processDart(const DartPosition& pos)
         m_statusText        = "";
         return;
     }
+
+    playShot(shot);
 
     // Volley not done — keep throwing.
     if(m_throwsRemainingInVolley > 0)
@@ -900,6 +954,7 @@ void DartfleetGame::onMissedThrow()
     if(m_waitingForCollect)                   return;
     if(m_throwsRemainingInVolley == 0)        return;
 
+    playShot(Shot::Miss);
     m_throwsRemainingInVolley--;
     if(m_throwsRemainingInVolley == 0)
     {
@@ -911,6 +966,7 @@ void DartfleetGame::onMissedThrow()
 
 void DartfleetGame::advanceTurn()
 {
+    m_effects.playEffect("turn", 0.75f, 0.18f);
     m_waitingForCollect = false;
     m_attackingTeam     = (m_attackingTeam == 0) ? 1 : 0;
     if(m_teamsMode)

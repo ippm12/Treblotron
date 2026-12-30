@@ -7,6 +7,19 @@
 
 struct SDL_AudioStream;
 
+struct GameAudioOptions
+{
+    bool announcer = true;
+    bool effects = true;
+    bool crowd = true;
+};
+
+enum class AudioGroup { Announcers, Effects, Crowd, Interface, Count };
+// Levels are in tenths, from muted (0) to full volume (10).
+void loadAudioSettings();
+int audioLevel(AudioGroup group);
+void setAudioLevel(AudioGroup group, int level);
+
 // Clips are preloaded by filename stem. Use one player per independent mix
 // (e.g. ordered announcements or overlapping sound effects).
 class SoundPlayer
@@ -17,16 +30,23 @@ public:
     SoundPlayer(const SoundPlayer&) = delete;
     SoundPlayer& operator=(const SoundPlayer&) = delete;
 
-    bool load(const std::string& assetDirectory, std::size_t voices = 1);
+    bool load(const std::string& assetDirectory, std::size_t voices = 1,
+              AudioGroup group = AudioGroup::Announcers);
     void close();
     bool ready() const { return m_device != 0; }
     bool has(const std::string& name) const;
     bool play(const std::string& name);
     bool playSequence(const std::vector<std::string>& names);
-    bool playEffect(const std::string& name, float gain = 1.0f);
+    bool playEffect(const std::string& name, float gain = 1.0f, float delaySeconds = 0.0f);
+    bool playVariant(const std::string& base, float gain = 1.0f, float delaySeconds = 0.0f);
+    float queuedSeconds() const;
 
 private:
+    AudioGroup m_group = AudioGroup::Announcers;
+    std::unordered_map<std::string, bool> m_useSecond;
     uint32_t m_device = 0;
     std::vector<SDL_AudioStream*> m_streams;
     std::unordered_map<std::string, std::vector<uint8_t>> m_clips;
 };
+
+SoundPlayer& interfaceSounds();

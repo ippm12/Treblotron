@@ -808,6 +808,10 @@ if(TREBLOTRON_BUILD_APP)
             DESTINATION "${TREBLOTRON_INSTALL_BIN}/assets/fonts"
             COMPONENT treblotron)
 
+    install(DIRECTORY "${PROJECT_SOURCE_DIR}/assets/audio/"
+            DESTINATION "${TREBLOTRON_INSTALL_BIN}/assets/audio"
+            COMPONENT treblotron)
+
     set(_kenney_root "assets/images/kenney_input-prompts_1.4.1")
     set(_kenney_keyboard
         keyboard_a.png keyboard_c.png keyboard_d.png keyboard_e.png
