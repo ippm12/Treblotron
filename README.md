@@ -48,11 +48,12 @@ for the scorecard, audio controls and more.
 <table>
 <tr>
 <td width="33%" valign="top">
-<img src="docs/images/ui/dartfleet.png" alt="Dartfleet with two radar boards, hit counts and one ship sunk" width="100%">
+<img src="docs/images/ui/dartfleet.png" alt="Dartfleet with circular hit markers and three sunk ships on two radar boards" width="100%">
 
 ### Dartfleet
 Hide a fleet on the board and sink your opponent's. Every dart is a shot.
 Teams up to 3-a-side, and you can change the ship sizes.
+[Watch a hit and a ship sinking](docs/images/ui/dartfleet.mp4).
 
 </td>
 <td width="33%" valign="top">
@@ -68,6 +69,7 @@ plus points-per-round for each player.
 
 ### Cricket
 15s through bullseye, marks and points. Up to three teams.
+[Watch the chalk marks and closing animations](docs/images/ui/cricket.mp4).
 
 </td>
 </tr>

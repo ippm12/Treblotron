@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
+#include <cmath>
 
 static void capture(GameManager& manager, const char* name, bool benchmark = true)
 {
@@ -96,13 +97,85 @@ int main(int argc, char**)
     capture(gm, "placement", false);
     fleet->m_phase = DartfleetPhase::PlayerTurn;
     fleet->m_throwsRemainingInVolley = 3;
+    for(auto hull : fleet->m_hulls) assert(hull != INVALID_IMAGE_ID);
+    assert(fleet->m_hitMarker != INVALID_IMAGE_ID);
     auto& left = fleet->m_teams[1];
-    for(auto& cell : left.ships[2].cells) cell.hit = true;
-    left.ships[2].sunk = true;
-    left.ships[0].cells[1].hit = true;
-    fleet->m_teams[0].ships[1].cells[1].hit = true;
-    fleet->processDart({40,.5f});
+    auto& right = fleet->m_teams[0];
+    auto place = [&](int team, int index, float dx, float dy, float angle, int hits) {
+        auto& ship = fleet->m_teams[team].ships[index];
+        fleet->polarToBoardPixels(team, 0, 0, ship.centerX, ship.centerY);
+        ship.centerX += dx;
+        ship.centerY += dy;
+        ship.rotation = angle;
+        for(int i = 0; i < hits; ++i) ship.cells[i].hit = true;
+        ship.sunk = hits == ship.size;
+    };
+    place(1, 0, 0, -97, -.38f, 2);
+    place(1, 1, -100, 75, -.75f, 0);
+    place(1, 2, 105, 94, .53f, 2);
+    place(0, 0, -48, -92, .41f, 1);
+    place(0, 1, 64, 63, -1.05f, 3);
+    place(0, 2, -109, 73, .25f, 0);
+    fleet->processDart({166,.68f});
+    assert(left.misses.size() == 1);
+    right.misses.push_back({fleet->boardCenterX(0) + 132, 405});
     capture(gm, "dartfleet", bench);
+
+    auto fire = [&](const DartfleetShip& ship, int cell) {
+        float cx, cy, edge, x, y;
+        const int defender = 1 - fleet->m_attackingTeam;
+        fleet->polarToBoardPixels(defender, 0, 0, cx, cy);
+        fleet->polarToBoardPixels(defender, 0, 1, edge, y);
+        fleet->shipCellWorldCenter(ship, cell, x, y);
+        fleet->processDart({std::atan2(y-cy, x-cx)*180.f/3.14159265f, std::hypot(x-cx, y-cy)/(edge-cx)});
+    };
+    auto& battleship = left.ships[0];
+    // Set DARTFLEET_CAPTURE to save the 30 fps sequence alongside the stills.
+    const bool saveFrames = SDL_getenv("DARTFLEET_CAPTURE") != nullptr;
+    for(int frame = 0; frame < 150; ++frame)
+    {
+        if(frame == 15) fire(battleship, 2);
+        if(frame == 66) fire(battleship, 3);
+        fleet->update(1.f/30);
+        if(frame == 24)
+        {
+            assert(!battleship.sunk && battleship.cells[2].impactLeft > 0);
+            assert(battleship.cells[0].impactLeft == 0 && !battleship.cells[3].hit);
+            capture(gm, "fleet-hit", bench);
+        }
+        if(frame == 60) assert(battleship.cells[2].impactLeft == 0);
+        if(frame == 79)
+        {
+            assert(battleship.sunk && fleet->awaitingCollection());
+            capture(gm, "fleet-blast", bench);
+        }
+        if(frame == 113) capture(gm, "fleet-sunk", false);
+        if(saveFrames) capture(gm, ("fleet-frame-" + std::to_string(frame)).c_str(), false);
+    }
+    assert(fleet->m_shipSunkTimer == 0);
+    for(const auto& cell : battleship.cells) assert(cell.impactLeft == 0);
+    capture(gm, "fleet-wrecks", bench);
+
+    assert(battleship.wreck && right.ships[1].wreck && !right.ships[0].wreck);
+    fleet->onDartsCollected();
+    fire(right.ships[0], 1);
+    fleet->update(.25f);
+    assert(right.ships[0].cells[1].impactLeft > 0);
+    capture(gm, "fleet-right", false);
+    const float remaining = right.ships[0].cells[1].impactLeft;
+    fire(right.ships[0], 1);
+    assert(right.ships[0].cells[1].impactLeft == remaining && right.misses.size() == 2);
+    fleet->onMissedThrow();
+    fleet->onDartsCollected();
+    fire(left.ships[1], 0);
+    fire(left.ships[1], 1);
+    fire(left.ships[1], 2);
+    assert(fleet->m_phase == DartfleetPhase::GameOver && fleet->showingFinalImpact());
+    fleet->update(.25f);
+    capture(gm, "fleet-victory-hit", false);
+    for(int i = 0; i < 5; ++i) fleet->update(.25f);
+    assert(!fleet->showingFinalImpact());
+    capture(gm, "fleet-victory", false);
 
     for(auto name : {"Jamie", "Alex"}) assert(createPlayer(name) != INVALID_PLAYER_ID);
     auto x = std::make_shared<X01Game>(X01Variant::V501,X01InOutRule::Double,X01InOutRule::Any,3);
@@ -140,7 +213,49 @@ int main(int argc, char**)
     c->updateBoardColors();
     c->onDartPositionCalculated(-90,.8f);
     c->update(0);
+    capture(gm, "cricket-points", bench);
+    c->update(1.2f);
     capture(gm, "cricket", bench);
+
+    // Run real throws through the regular Cricket update path. Exercise
+    // partial strokes and the final settle even without recording the clip.
+    c = std::make_shared<CricketGame>();
+    assert(gm.loadGame(c) == STATUS_OK);
+    for(int i = 1; i < 4; ++i) c->m_players[i].marks[4] = 3;
+    c->m_firstToClose[4] = 1;
+    c->updateBoardColors();
+    const bool captureCricket = SDL_getenv("CRICKET_CAPTURE") != nullptr;
+    const float sixteen = getSectionPositionIndex(16)*18.f-90;
+    for(int frame = 0; frame < 244; ++frame)
+    {
+        if(frame == 12) c->onDartPositionCalculated(sixteen, .8f);
+        if(frame == 45) c->onDartPositionCalculated(sixteen, .98f);
+        if(frame == 88) c->onDartPositionCalculated(getSectionPositionIndex(15)*18.f-90, .60f);
+        if(frame == 121) c->onDartsCollected();
+        if(frame == 134) c->onDartPositionCalculated(110, .06f);
+        if(frame == 165) c->onDartPositionCalculated(-90, .01f);
+        if(frame == 204) c->onDartPositionCalculated(35, .02f);
+        c->update(1.f/30);
+        if(frame == 49) capture(gm, "cricket-double", false);
+        if(frame == 69) capture(gm, "cricket-dead", false);
+        if(frame == 96) capture(gm, "cricket-treble", false);
+        if(frame == 100) capture(gm, "cricket-ring", false);
+        if(frame == 211) capture(gm, "cricket-bull", false);
+        if(captureCricket) capture(gm, ("cricket-frame-" + std::to_string(frame)).c_str(), false);
+    }
+    assert(c->m_players[1].score == 50 && c->isNumberClosedByAll(4));
+    assert(c->m_firstToClose[5] == 0 && c->m_firstToClose[6] == 1);
+
+    c = std::make_shared<CricketGame>(CricketScoring::CutThroat);
+    assert(gm.loadGame(c) == STATUS_OK);
+    c->m_players[0].marks[0] = c->m_players[2].marks[0] = 3;
+    c->m_firstToClose[0] = 0;
+    c->onDartPositionCalculated(-90, .60f);
+    c->update(0);
+    c->update(.18f);
+    assert(c->m_players[0].pointsTime == 0 && c->m_players[2].pointsTime == 0);
+    assert(c->m_players[1].floatingPoints == 60 && c->m_players[3].floatingPoints == 60);
+    capture(gm, "cricket-cut", false);
 
     MiniGolf::GameOptions options;
     options.courseDirectory = appAssetPath("assets/games/minigolf/courses/treble-beach");

@@ -32,6 +32,12 @@ struct CricketPlayerState
     uint8_t  marks[CRICKET_NUM_TARGETS] = {}; // marks per target (0-3+)
     uint16_t score = 0;
     int darts = 0;
+
+    // Presentation only. Each cell can finish drawing independently, even
+    // when the detector submits several darts in the same update.
+    float chalkTime[CRICKET_NUM_TARGETS] = {};
+    int floatingPoints = 0;
+    float pointsTime = 0;
 };
 
 class CricketGame : public Game
@@ -60,6 +66,12 @@ class CricketGame : public Game
         void renderMarksScoreboard();
         void renderPointScores();
         void renderGameOver();
+        void animateHit(int target, int previous, int multiplier, int points);
+        void updateAnimations(float deltaTime);
+        void awardPoints(CricketPlayerState& recipient, int points);
+        std::shared_ptr<RenderObject> m_chalk;
+        std::string m_hitLabel, m_hitResult;
+        float m_hitTime = 0;
 
         GameAudioOptions m_audio;
         SoundPlayer m_effects;

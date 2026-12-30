@@ -97,7 +97,8 @@ class BuildContext:
         return exe, output
 
     def menu_assets(self, output):
-        for folder in ('assets/branding', 'assets/games/minigolf/courses', 'assets/images/kenney_input-prompts_1.4.1'):
+        for folder in ('assets/branding', 'assets/games/minigolf/courses', 'assets/games/dartfleet/radar',
+                       'assets/images/kenney_input-prompts_1.4.1'):
             shutil.copytree(self.build / 'bin' / folder, output / folder, dirs_exist_ok=True)
         for image in (self.build / 'bin/assets/games').glob('*/cover.svg'):
             target = output / image.relative_to(self.build / 'bin')

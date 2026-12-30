@@ -7,6 +7,8 @@
 #include "players/players.hpp"
 #include <SDL3/SDL.h>
 #include <cassert>
+#include <algorithm>
+#include <cmath>
 #include <iostream>
 
 static void hit(Game& game, int section, float radius)
@@ -44,6 +46,73 @@ static void testCricket()
     game.shutdown();
 }
 
+static void testCricketFeedback()
+{
+    // Test each ring from zero, one, two and three existing marks. Target
+    // indices come from the game so the same checks cover random boards.
+    for(auto mode : {CricketScoring::Standard, CricketScoring::CutThroat, CricketScoring::NoScore})
+    {
+        CricketGame game(mode, true);
+        assert(game.init(INVALID_FRAME_ID) == STATUS_OK);
+        struct Ring { float radius; int marks; bool bull; };
+        for(const auto ring : {Ring{.3f,1,false}, Ring{.8f,1,false}, Ring{.98f,2,false},
+                               Ring{.6f,3,false}, Ring{.06f,1,true}, Ring{0.f,2,true}})
+        {
+            const int target = ring.bull ? 6 : 3;
+            const int section = game.m_targets[target];
+            for(int previous = 0; previous <= 3; ++previous)
+            {
+                game.m_players.assign(2, {});
+                game.m_throwsRemaining = 3;
+                game.m_waitingForCollect = false;
+                game.m_hitSegments.clear();
+                game.m_firstToClose[target] = previous == 3 ? 0 : -1;
+                auto& player = game.m_players[0];
+                player.marks[target] = previous;
+                hit(game, section, ring.radius);
+                const int count = std::min(3, previous + ring.marks);
+                assert(player.marks[target] == previous + ring.marks);
+                const int added = count - previous;
+                const float animation = .11f*added + (added && count == 3 ? .34f : 0.f);
+                assert(std::abs(player.chalkTime[target] - animation) < .001f);
+                assert(game.m_firstToClose[target] == (count == 3 ? 0 : -1));
+                const int points = previous == 3 && mode != CricketScoring::NoScore
+                    ? ring.marks * (ring.bull ? 25 : section) : 0;
+                for(int i = 0; i < 2; ++i)
+                {
+                    const auto& recipient = game.m_players[i];
+                    const int expected = i == (mode == CricketScoring::CutThroat ? 1 : 0) ? points : 0;
+                    assert(recipient.score == expected && recipient.floatingPoints == expected);
+                    assert((recipient.pointsTime > 0) == (expected > 0));
+                }
+                game.update(1.2f);
+                assert(player.chalkTime[target] == 0 && game.m_hitTime == 0);
+            }
+        }
+        game.shutdown();
+    }
+
+    CricketGame game;
+    assert(game.init(INVALID_FRAME_ID) == STATUS_OK);
+    for(int i = 0; i < 3; ++i) game.onDartPositionCalculated(-90, .8f);
+    game.update(0);
+    assert(game.awaitingCollection() && game.m_players[0].marks[0] == 3);
+    assert(std::abs(game.m_players[0].chalkTime[0] - .67f) < .001f);
+    game.onDartsCollected();
+    hit(game, 20, .6f);
+    assert(game.m_firstToClose[0] == 0 && game.isNumberClosedByAll(0));
+    assert(game.m_hitResult == "Off the board");
+    game.update(.8f);
+    hit(game, 20, .98f);
+    assert(game.m_players[1].score == 0 && game.m_players[1].chalkTime[0] == 0);
+    for(int i = 0; i < DART_NUM_SEGMENTS; ++i)
+        if(getSegmentSection(static_cast<DartSegment>(i)) == 20) assert(game.m_board.m_dimmed[i]);
+    hit(game, 1, .8f);
+    assert(game.m_hitTime == 0);
+    game.shutdown();
+    std::cout << "PASS Cricket mark and point animations for every ring, rapid hits and dead numbers\n";
+}
+
 static void testCricketTeamScoring()
 {
     // The first team receives existing players when it is created.
@@ -62,6 +131,8 @@ static void testCricketTeamScoring()
         const int team=turn%2;
         assert(game.m_currentPlayerIndex==team);
         hit(game,20-team,turn<2 ? .60f : .75f);
+        if(turn < 2) assert(game.m_players[team].chalkTime[team] > 0);
+        else assert(game.m_players[team].floatingPoints == 20-team);
         game.onMissedThrow();
         game.onMissedThrow();
         assert(game.awaitingCollection() && game.getBarInfo().playerName==name);
@@ -256,6 +327,7 @@ int main()
     assert(initializePlayersModule() == STATUS_OK);
     for(const char* name : {"One", "Two"}) assert(createPlayer(name) != INVALID_PLAYER_ID);
     testCricket();
+    testCricketFeedback();
     testX01();
     testMissScoring();
     testDartfleet(VolleySize::One,1);

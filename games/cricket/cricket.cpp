@@ -104,14 +104,9 @@ Status CricketGame::init(FrameID frameId)
 
     // Initialize per-entity state (teams in teams mode, players otherwise)
     uint8_t entityCount = m_teamsMode ? m_turnTracker.teamCount() : getPlayerCount();
-    m_players.resize(entityCount);
-    for(auto& p : m_players)
-    {
-        std::fill(std::begin(p.marks), std::end(p.marks), 0);
-        p.score = 0;
-        p.darts = 0;
-    }
-
+    m_players.assign(entityCount, {});
+    m_chalk.reset();
+    m_hitTime = 0;
     updateBoardColors();
     if(m_audio.effects) m_effects.load("assets/games/cricket/audio/effects", 6, AudioGroup::Effects);
     if(m_audio.announcer) m_commentator.load("assets/games/cricket/audio/commentator");
@@ -233,7 +228,12 @@ void CricketGame::updateBoardColors()
         uint8_t section = getSegmentSection(seg);
         int targetIdx = findTargetIndex(section);
 
-        if(targetIdx >= 0 && !isNumberClosedByAll(targetIdx))
+        if(targetIdx < 0) continue;
+        if(isNumberClosedByAll(targetIdx))
+        {
+            m_board.dimSegment(seg);
+        }
+        else
         {
             if(player.marks[targetIdx] >= 3 && m_blinkOn)
             {
@@ -247,7 +247,6 @@ void CricketGame::updateBoardColors()
             }
             // else: needs closing, no one else has — stays at default board palette
         }
-        // else: non-target or closed by all — stays at default board palette
     }
 }
 
@@ -257,6 +256,8 @@ void CricketGame::update(float deltaTime)
     if(m_gameOver) return;
 
     auto& player = m_players[m_currentPlayerIndex];
+
+    updateAnimations(deltaTime);
 
     // Blink active targets on/off
     if(updateBlink(deltaTime, m_blinkTimer, m_blinkOn))
@@ -268,7 +269,7 @@ void CricketGame::update(float deltaTime)
             for(auto& hit : m_hitSegments)
             {
                 int ti = findTargetIndex(getSegmentSection(hit.segment));
-                if(ti < 0) continue;
+                if(ti < 0 || isNumberClosedByAll(ti)) continue;
                 // Skip if this dart just closed the target (let blue show)
                 if(player.marks[ti] >= 3 && !hit.wasAlreadyClosed) continue;
                 m_board.setSegmentColor(hit.segment, COLOR_HIT_FLASH);
@@ -295,6 +296,7 @@ void CricketGame::update(float deltaTime)
         }
 
         ++player.darts;
+        m_hitTime = 0;
         auto segment = polarToSegment(pos.angle, pos.normalizedRadius);
         if(!segment.has_value())
         {
@@ -318,7 +320,8 @@ void CricketGame::update(float deltaTime)
         bool alreadyClosed = (targetIdx >= 0 && player.marks[targetIdx] >= 3);
         m_hitSegments.push_back({segment.value(), alreadyClosed});
         m_hitPositions.push_back(pos);
-        m_board.setSegmentColor(segment.value(), COLOR_HIT_FLASH);
+        if(targetIdx < 0 || !isNumberClosedByAll(targetIdx))
+            m_board.setSegmentColor(segment.value(), COLOR_HIT_FLASH);
 
         if(targetIdx < 0)
         {
@@ -355,15 +358,17 @@ void CricketGame::update(float deltaTime)
         // Only score if the number was already closed before this dart
         uint8_t scoringHits = (prevMarks >= 3) ? marksToAdd : 0;
 
+        int points = 0;
         // Apply scoring if number isn't fully closed by all players
         if(scoringHits > 0 && !isNumberClosedByAll(targetIdx))
         {
-            uint16_t faceValue = getTargetFaceValue(targetIdx);
+            if(m_scoring != CricketScoring::NoScore)
+                points = scoringHits * getTargetFaceValue(targetIdx);
 
             switch(m_scoring)
             {
                 case CricketScoring::Standard:
-                    player.score += scoringHits * faceValue;
+                    awardPoints(player, points);
                     m_effects.playVariant("points");
                     break;
 
@@ -375,7 +380,7 @@ void CricketGame::update(float deltaTime)
                     {
                         if(i != m_currentPlayerIndex && m_players[i].marks[targetIdx] < 3)
                         {
-                            m_players[i].score += scoringHits * faceValue;
+                            awardPoints(m_players[i], points);
                         }
                     }
                     break;
@@ -385,13 +390,15 @@ void CricketGame::update(float deltaTime)
             }
         }
 
+        animateHit(targetIdx, prevMarks, marksToAdd, points);
+
         // Update board colors to reflect new state
         updateBoardColors();
         // Re-flash target hits (skip darts that just closed a target)
         for(auto& hit : m_hitSegments)
         {
             int ti = findTargetIndex(getSegmentSection(hit.segment));
-            if(ti < 0) continue;
+            if(ti < 0 || isNumberClosedByAll(ti)) continue;
             if(player.marks[ti] >= 3 && !hit.wasAlreadyClosed) continue;
             m_board.setSegmentColor(hit.segment, COLOR_HIT_FLASH);
         }
@@ -421,6 +428,8 @@ void CricketGame::onDartsCollected()
     // Detected darts and explicit misses both consume a throw.
     if(m_throwsRemaining == DARTS_PER_VISIT && !m_waitingForCollect) return;
 
+    m_hitTime = 0;
+    for(auto& player : m_players) player.pointsTime = 0;
     m_hitSegments.clear();
     m_hitPositions.clear();
     m_blinkTimer = 0.0f;
@@ -487,105 +496,6 @@ void CricketGame::render()
         renderAnnouncementBanner(getFrameId(), m_largeFontId, winnerName, "GAME!");
     }
 
-}
-
-
-// ============================================================================
-// Marks scoreboard (left panel)
-// ============================================================================
-
-void CricketGame::renderMarksScoreboard()
-{
-    const UI::Canvas ui{getFrameId(), m_fontId, GameLayout::SIDEBAR_Z};
-    const UI::Canvas large{getFrameId(), m_largeFontId, GameLayout::SIDEBAR_Z};
-    const float col = 390.f / std::max<size_t>(1, m_players.size());
-    large.text("Cricket", 40, 75, 262, .66f);
-    ui.text(m_scoring == CricketScoring::Standard ? "Standard" :
-            m_scoring == CricketScoring::CutThroat ? "Cut-throat" : "No score",
-            498, 80, 187, .95f, Palette::SELECT, UI::Align::Right);
-    ui.box(34, 143, 470, 622, Palette::BG_PANEL);
-    ui.box(114 + col * m_currentPlayerIndex, 143, col, 622, Palette::BG_SELECT);
-    ui.box(114 + col * m_currentPlayerIndex, 143, col, 5, Palette::SELECT);
-    for(size_t i = 0; i < m_players.size(); ++i)
-    {
-        const auto& name = m_teamsMode ? m_turnTracker.teamName(i) : getPlayerName(getPlayerByIndex(i));
-        ui.text(name, 114 + col * (i + .5f), 185, col - 9, .86f,
-                i == m_currentPlayerIndex ? Palette::SELECT : Palette::TEXT_DIM, UI::Align::Center);
-    }
-    for(int t = 0; t < CRICKET_NUM_TARGETS; ++t)
-    {
-        const float y = 258 + t * 78;
-        ui.box(34, y - 39, 470, 1, Palette::LINE);
-        ui.text(m_targets[t] ? std::to_string(m_targets[t]) : "Bull", 74, y, 65, 1.1f,
-                isNumberClosedByAll(t) ? Palette::TEXT_MUTED : Palette::TEXT, UI::Align::Center);
-        for(size_t i = 0; i < m_players.size(); ++i)
-        {
-            const int marks = m_players[i].marks[t];
-            if(!marks) continue;
-            const float x = 114 + col * (i + .5f);
-            if(marks >= 3)
-            {
-                const Color color = m_firstToClose[t] == static_cast<int>(i) ? Palette::TEAM0 : Palette::CONFIRM;
-                large.text("O", x, y, col - 8, .6f, color, UI::Align::Center);
-                ui.text("X", x, y, col - 12, .94f, color, UI::Align::Center);
-            }
-            else ui.text(marks == 1 ? "/" : "X", x, y, col - 8, 1.26f, Palette::TEXT, UI::Align::Center);
-        }
-    }
-    ui.text("First closed", 45, 817, 194, .85f, Palette::TEAM0);
-    ui.text("Also closed", 490, 817, 200, .85f, Palette::CONFIRM, UI::Align::Right);
-}
-
-
-// ============================================================================
-// Point scores (right panel)
-// ============================================================================
-
-void CricketGame::renderPointScores()
-{
-    uint8_t entityCount = static_cast<uint8_t>(m_players.size());
-    std::vector<ScoreboardEntry> entries;
-    entries.reserve(entityCount);
-
-    for(uint8_t i = 0; i < entityCount; i++)
-    {
-        std::string name = m_teamsMode
-            ? m_turnTracker.teamName(i)
-            : getPlayerName(getPlayerByIndex(i));
-
-        std::string scoreStr;
-        Color scoreColor = Palette::TEXT;
-
-        if(m_scoring == CricketScoring::NoScore)
-        {
-            uint8_t closed = 0;
-            for(int t = 0; t < CRICKET_NUM_TARGETS; t++)
-            {
-                if(m_players[i].marks[t] >= 3) closed++;
-            }
-            scoreStr = std::to_string(closed) + "/7";
-        }
-        else
-        {
-            scoreStr = std::to_string(m_players[i].score);
-            if(m_scoring == CricketScoring::CutThroat && m_players[i].score > 0)
-            {
-                scoreColor = Palette::INVALID;
-            }
-        }
-
-        ScoreboardEntry entry{name, scoreStr, scoreColor};
-        if(m_scoring != CricketScoring::NoScore)
-        {
-            int closed = 0;
-            for(auto marks : m_players[i].marks) if(marks >= 3) ++closed;
-            entry.detailText = std::to_string(closed) + " of 7 closed";
-        }
-        entries.push_back(entry);
-    }
-
-    renderScoreboardPanel(getFrameId(), m_fontId, entries, m_currentPlayerIndex,
-                          m_scoring == CricketScoring::NoScore ? "CLOSED" : "POINTS");
 }
 
 
@@ -663,6 +573,7 @@ void CricketGame::onMissedThrow()
     // the player rotation once darts are off the board.
     if(m_gameOver || m_waitingForCollect || m_throwsRemaining == 0) return;
 
+    m_hitTime = 0;
     ++m_players[m_currentPlayerIndex].darts;
     m_throwsRemaining--;
     m_statusText = "Waiting for Throw";

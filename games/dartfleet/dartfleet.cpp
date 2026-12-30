@@ -5,6 +5,7 @@
  */
 
 #include "dartfleet.hpp"
+#include "impact.hpp"
 #include "game_lib/high_scores.hpp"
 #include "game_lib/ui.hpp"
 #include "dart/dart_board_geometry.hpp"
@@ -14,6 +15,8 @@
 #include "game_lib/components/render_shape.hpp"
 #include "game_lib/components/render_text.hpp"
 #include "game_lib/components/render_image.hpp"
+#include "game_lib/components/render_cached_texture.hpp"
+#include <SDL3/SDL_render.h>
 #include "games/main_menu.hpp"
 #include "players/players.hpp"
 
@@ -38,7 +41,7 @@
 
 static constexpr float FONT_SIZE       = 28.0f;
 static constexpr float LARGE_FONT_SIZE = 96.0f;
-static constexpr float SHIP_LABEL_SIZE = 36.0f;
+static constexpr const char* SHIP_CLASSES[] = {"Patrol", "Submarine", "Battleship"};
 
 static constexpr float BOARDS_SCALE    = 1.4f;
 static constexpr float BOARD_LEFT_X    = 520.0f;
@@ -67,7 +70,6 @@ static constexpr float PULSE_PERIOD           = 1.0f;
 static constexpr uint32_t Z_SHIP_HULL    = 50;
 static constexpr uint32_t Z_HIT_CIRCLE   = 51;
 static constexpr uint32_t Z_MISS_X       = 52;
-static constexpr uint32_t Z_SHIP_LABEL   = 53;
 static constexpr uint32_t Z_PLACEMENT    = 60;
 static constexpr uint32_t Z_TOP_STRIP    = 90;
 static constexpr uint32_t Z_HINTS        = 90;
@@ -78,7 +80,6 @@ static constexpr Color COLOR_TEAM0       = Palette::TEAM0;
 static constexpr Color COLOR_TEAM1       = Palette::TEAM1;
 static constexpr Color COLOR_HIT_ORANGE  = Palette::WARNING;
 static constexpr Color COLOR_MISS_PURPLE = Palette::MARKER;
-static constexpr Color COLOR_SHIP_HULL   = {  60,  60,  70 };
 static constexpr Color COLOR_VALID       = Palette::CONFIRM;
 static constexpr Color COLOR_INVALID     = Palette::INVALID;
 static constexpr Color COLOR_DIM         = Palette::TEXT_DIM;
@@ -119,6 +120,13 @@ Status DartfleetGame::init(FrameID frameId)
     if(m_largeFontId == INVALID_FONT_ID) return STATUS_ERROR_GENERIC;
 
     m_inputHints.init();
+    if(frameId != INVALID_FRAME_ID)
+    {
+        m_hulls[0] = loadImage("assets/games/dartfleet/radar/patrol.svg");
+        m_hulls[1] = loadImage("assets/games/dartfleet/radar/submarine.svg");
+        m_hulls[2] = loadImage("assets/games/dartfleet/radar/battleship.svg");
+        m_hitMarker = loadImage("assets/games/dartfleet/radar/hit.svg");
+    }
 
     // Two boards side-by-side.
     m_boardLeft  = DartBoard::create(m_world, BOARD_LEFT_X,  BOARDS_Y, BOARDS_SCALE, m_fontId, 0);
@@ -200,6 +208,15 @@ void DartfleetGame::shutdown()
     m_effects.close();
     m_operator.close();
     m_inputHints.shutdown();
+    for(auto& team : m_teams)
+        for(auto& ship : team.ships) ship.wreck.reset();
+    for(auto& hull : m_hulls)
+    {
+        if(hull != INVALID_IMAGE_ID) unloadImage(hull);
+        hull = INVALID_IMAGE_ID;
+    }
+    if(m_hitMarker != INVALID_IMAGE_ID) unloadImage(m_hitMarker);
+    m_hitMarker = INVALID_IMAGE_ID;
 
     if(m_largeFontId != INVALID_FONT_ID) { unloadFont(m_largeFontId); m_largeFontId = INVALID_FONT_ID; }
     if(m_fontId      != INVALID_FONT_ID) { unloadFont(m_fontId);      m_fontId      = INVALID_FONT_ID; }
@@ -285,6 +302,13 @@ uint8_t DartfleetGame::getMaxPlayers() const
 
 void DartfleetGame::update(float deltaTime)
 {
+    // Use elapsed game time for the explosions and their matching audio.
+    for(auto& team : m_teams)
+        for(auto& ship : team.ships)
+            for(auto& cell : ship.cells)
+                cell.impactLeft = std::max(0.f, cell.impactLeft - deltaTime);
+    m_shipSunkTimer = std::max(0.f, m_shipSunkTimer - deltaTime);
+
     // The game manager clamps deltaTime to 0.25s, but a quarter-second
     // spike on the first frame after a phase transition produces a very
     // visible jump on continuous-action inputs (e.g. a 30° rotation in
@@ -297,13 +321,6 @@ void DartfleetGame::update(float deltaTime)
     {
         m_pulseTimer = 0.0f;
         m_pulseOn = !m_pulseOn;
-    }
-
-    // Ship-sunk banner timer (independent of phase — fires within PlayerTurn).
-    if(m_shipSunkTimer > 0.0f)
-    {
-        m_shipSunkTimer -= deltaTime;
-        if(m_shipSunkTimer < 0.0f) m_shipSunkTimer = 0.0f;
     }
 
     switch(m_phase)
@@ -465,7 +482,7 @@ void DartfleetGame::render()
         return;
     }
 
-    if(m_phase == DartfleetPhase::GameOver)
+    if(m_phase == DartfleetPhase::GameOver && !showingFinalImpact())
     {
         renderGameOver();
         renderGameOverHints();
@@ -491,7 +508,7 @@ void DartfleetGame::render()
         return;
     }
 
-    if(m_shipSunkTimer > 0.0f)
+    if(m_shipSunkTimer > 0 && m_shipSunkTimer <= SHIP_SUNK_BANNER_SECS - FleetImpact::delay)
     {
         renderShipSunkBanner();
     }
@@ -544,6 +561,7 @@ void DartfleetGame::onKeyDown(uint32_t keycode)
 
         case DartfleetPhase::GameOver:
         {
+            if(showingFinalImpact()) return;
             auto action = handleGameOverKey(keycode, m_gameOverCursor);
             if(action == GameOverAction::Restart)       restartCurrentGame();
             else if(action == GameOverAction::MainMenu) loadGame(std::make_shared<MainMenu>());
@@ -593,6 +611,7 @@ void DartfleetGame::onGamepadButton(uint8_t button, bool pressed)
 
         case DartfleetPhase::GameOver:
         {
+            if(showingFinalImpact()) return;
             auto action = handleGameOverGamepad(button, m_gameOverCursor);
             if(action == GameOverAction::Restart)       restartCurrentGame();
             else if(action == GameOverAction::MainMenu) loadGame(std::make_shared<MainMenu>());
@@ -819,7 +838,7 @@ void DartfleetGame::shipCellWorldCenter(const DartfleetShip& s, uint8_t cellInde
 void DartfleetGame::playShot(Shot shot)
 {
     m_effects.playVariant("cannon", 0.75f);
-    constexpr float impact = 0.20f;
+    constexpr float impact = FleetImpact::delay;
     switch(shot)
     {
         case Shot::Miss:
@@ -884,6 +903,7 @@ void DartfleetGame::processDart(const DartPosition& pos)
                 }
                 shot = Shot::Hit;
                 cell.hit = true;
+                cell.impactLeft = FleetImpact::lifetime;
                 registered = true;
 
                 // Check if all cells now hit → ship sunk.
@@ -893,6 +913,10 @@ void DartfleetGame::processDart(const DartPosition& pos)
                 {
                     shot = Shot::Sunk;
                     ship.sunk = true;
+                    // Only a destroyed ship can reveal neighboring cells. Send a
+                    // short chain of secondary blasts outward from the final hit.
+                    for(int i = 0; i < ship.size; ++i)
+                        ship.cells[i].impactLeft = FleetImpact::lifetime + .075f * std::abs(i - cellIdx);
                     m_lastSunkTeamIdx = defender;
                     m_lastSunkShipIdx = shipIdx;
                     m_shipSunkTimer   = SHIP_SUNK_BANNER_SECS;
@@ -1097,10 +1121,11 @@ void DartfleetGame::renderTopStrip()
             const float y = 293 + i * 101;
             const bool selected = i == m_activeShipIdx;
             ui.row(x, y, 600, 88, selected);
-            for(int j = 0; j < SHIP_SIZES[i]; ++j)
-                ui.box(x + 28 + 48*j, y + 26, 38, 36, i < m_activeShipIdx ? Palette::CONFIRM : Palette::TEXT_DIM);
+            const auto size = SHIP_SIZES[i];
+            renderRadarImage(m_hulls[size-2], x + 115, y + 44, 46*size, 46, Z_TOP_STRIP+1);
+            ui.text(SHIP_CLASSES[size-2], x+232, y+44, 151, .86f, Palette::TEXT_DIM);
             ui.text(i < m_activeShipIdx ? "Placed" : selected ? "Positioning" : "Waiting",
-                    x + 565, y + 44, 280, 1.05f, Palette::TEXT, UI::Align::Right);
+                    x + 574, y + 44, 178, .94f, Palette::TEXT, UI::Align::Right);
         }
         ui.text(m_activeShipIdx == NUM_SHIPS ? "Finish placement to lock in your fleet." :
                 "Confirm each ship inside the double ring.", x, 660, 615, .98f, Palette::TEXT_DIM);
@@ -1130,15 +1155,15 @@ void DartfleetGame::renderBoardOverlays(uint8_t boardSideIdx, bool revealUnsunkS
         xShift        = 0.0f;
     }
 
-    const auto& st = m_teams[shipsOwnerIdx];
+    auto& st = m_teams[shipsOwnerIdx];
 
-    // Sunk ship hulls + cell circles (gray base under orange hits).
+    // Reveal the hull only when every cell has been hit.
     for(uint8_t shipIdx = 0; shipIdx < st.ships.size(); shipIdx++)
     {
-        const auto& ship = st.ships[shipIdx];
+        auto& ship = st.ships[shipIdx];
         if(ship.sunk)
         {
-            renderSunkShip(ship, xShift);
+            renderWreck(ship, xShift);
         }
         else if(revealUnsunkShips)
         {
@@ -1153,24 +1178,30 @@ void DartfleetGame::renderBoardOverlays(uint8_t boardSideIdx, bool revealUnsunkS
         }
     }
 
-    // Orange hit circles for any cell already hit (sunk or not).
+    // A cached wreck already includes its circular contacts.
     for(const auto& ship : st.ships)
     {
+        if(ship.wreck) continue;
         for(uint8_t c = 0; c < ship.cells.size(); c++)
         {
             if(!ship.cells[c].hit) continue;
             float wx, wy;
             shipCellWorldCenter(ship, c, wx, wy);
 
-            auto circle = std::make_shared<RenderShape>();
-            circle->m_type   = ShapeType::Circle;
-            circle->m_color  = COLOR_HIT_ORANGE;
-            circle->m_x      = wx + xShift;
-            circle->m_y      = wy;
-            circle->m_z      = Z_HIT_CIRCLE;
-            circle->m_width  = ship.cellSize;  // diameter == cell side length
-            circle->m_height = ship.cellSize;
-            renderQueueAdd(getFrameId(), circle);
+            const float diameter = ship.cellSize;
+            if(m_hitMarker != INVALID_IMAGE_ID)
+                renderRadarImage(m_hitMarker, wx+xShift, wy, diameter, diameter, Z_HIT_CIRCLE);
+            else
+            {
+                auto circle = std::make_shared<RenderShape>();
+                circle->m_type = ShapeType::Circle;
+                circle->m_color = COLOR_HIT_ORANGE;
+                circle->m_x = wx+xShift;
+                circle->m_y = wy;
+                circle->m_z = Z_HIT_CIRCLE;
+                circle->m_width = circle->m_height = diameter;
+                renderQueueAdd(getFrameId(), circle);
+            }
         }
     }
 
@@ -1179,6 +1210,18 @@ void DartfleetGame::renderBoardOverlays(uint8_t boardSideIdx, bool revealUnsunkS
     {
         renderMissX(miss.x + xShift, miss.y, Z_MISS_X);
     }
+
+    // Queue effects last so every blast draws over its own marker and deck.
+    for(const auto& ship : st.ships)
+        for(uint8_t i = 0; i < ship.cells.size(); ++i)
+        {
+            const auto& cell = ship.cells[i];
+            if(cell.impactLeft <= 0) continue;
+            float x, y;
+            shipCellWorldCenter(ship, i, x, y);
+            FleetImpact::enqueue(getFrameId(), x+xShift, y, ship.cellSize * (ship.sunk ? .83f : 1.f),
+                                 FleetImpact::duration - cell.impactLeft);
+        }
 }
 
 
@@ -1240,49 +1283,70 @@ void DartfleetGame::renderShipOutline(const DartfleetShip& s, Color edgeColor,
 }
 
 
-void DartfleetGame::renderSunkShip(const DartfleetShip& s, float xShift)
+void DartfleetGame::renderRadarImage(ImageID id, float cx, float cy, float width, float height,
+                                     uint32_t layer)
 {
-    FrameID fid = getFrameId();
+    if(id == INVALID_IMAGE_ID) return;
+    auto image = std::make_shared<RenderImage>();
+    image->m_imageId = id;
+    image->m_width = width;
+    image->m_height = height;
+    image->m_x = cx - width * .5f;
+    image->m_y = cy - height * .5f;
+    image->m_z = layer;
+    renderQueueAdd(getFrameId(), image);
+}
 
-    // Single rotated rectangular hull spanning all cells of the ship.
-    float hullW = s.size * s.cellSize;
-    float hullH = s.cellSize;
-    auto hull = std::make_shared<RenderShape>();
-    hull->m_type     = ShapeType::Box;
-    hull->m_color    = COLOR_SHIP_HULL;
-    hull->m_x        = s.centerX + xShift - hullW * 0.5f;
-    hull->m_y        = s.centerY - hullH * 0.5f;
-    hull->m_width    = hullW;
-    hull->m_height   = hullH;
-    hull->m_rotation = s.rotation;
-    hull->m_z        = Z_SHIP_HULL;
-    renderQueueAdd(fid, hull);
 
-    // Class label rotated to ship axis.
-    const char* label = (s.size >= 4) ? "Battleship"
-                      : (s.size == 3) ? "Submarine"
-                      :                 "Patrol";
-    TTF_Font* font = getFont(m_fontId);
-    int w = 0, h = 0;
-    if(font) TTF_GetStringSize(font, label, 0, &w, &h);
+void DartfleetGame::renderWreck(DartfleetShip& ship, float xShift)
+{
+    const auto frame = getFrameId();
+    if(!ship.wreck)
+    {
+        // A sunk ship never moves. Cache a tightly cropped, rotated sprite
+        // once and leave the live explosions on a separate layer.
+        auto* renderer = getFrameRenderer(frame);
+        auto* hull = getImageTexture(frame, m_hulls[ship.size-2]);
+        auto* marker = getImageTexture(frame, m_hitMarker);
+        if(!hull || !marker) return; // The normal hit circles remain available.
+        const float h = ship.cellSize, w = h * ship.size;
+        const float c = std::abs(std::cos(ship.rotation)), s = std::abs(std::sin(ship.rotation));
+        const int width = 2 + static_cast<int>(std::ceil(w*c + h*s));
+        const int height = 2 + static_cast<int>(std::ceil(w*s + h*c));
+        auto* previous = SDL_GetRenderTarget(renderer);
+        std::shared_ptr<SDL_Texture> target(
+            SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, width, height),
+            SDL_DestroyTexture);
+        if(!target || !SDL_SetTextureBlendMode(target.get(), SDL_BLENDMODE_BLEND) ||
+           !SDL_SetRenderTarget(renderer, target.get())) return;
 
-    // Pick a scale that keeps the label within the hull's length, capped so
-    // it never gets visually larger than half the cell size in height.
-    float maxByLength = (w > 0) ? (hullW * 0.85f) / static_cast<float>(w) : 0.7f;
-    float maxByHeight = (h > 0) ? (hullH * 0.55f) / static_cast<float>(h) : 0.7f;
-    float scale = std::min({ 0.7f, maxByLength, maxByHeight });
+        const float cx = width*.5f, cy = height*.5f;
+        const SDL_FRect bounds{cx - w*.5f, cy - h*.5f, w, h};
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
+        bool ok = SDL_RenderClear(renderer) &&
+                  SDL_RenderTextureRotated(renderer, hull, nullptr, &bounds,
+                                           ship.rotation * 180.0 / M_PI, nullptr, SDL_FLIP_NONE);
+        const float d = h * .43f;
+        for(uint8_t i = 0; i < ship.size && ok; ++i)
+        {
+            float x, y;
+            shipCellWorldCenter(ship, i, x, y);
+            const SDL_FRect dot{cx + x - ship.centerX - d*.5f, cy + y - ship.centerY - d*.5f, d, d};
+            ok = SDL_RenderTexture(renderer, marker, nullptr, &dot);
+        }
+        SDL_SetRenderTarget(renderer, previous);
+        if(!ok) return;
+        ship.wreck = std::move(target);
+    }
 
-    auto txt = std::make_shared<RenderText>();
-    txt->m_text     = label;
-    txt->m_color    = COLOR_WHITE;
-    txt->m_fontId   = m_fontId;
-    txt->m_rotation = s.rotation * 180.0f / static_cast<float>(M_PI);
-    txt->m_scaleX   = scale;
-    txt->m_scaleY   = scale;
-    txt->m_x        = s.centerX + xShift - static_cast<float>(w) * 0.5f * scale;
-    txt->m_y        = s.centerY - static_cast<float>(h) * 0.5f * scale;
-    txt->m_z        = Z_SHIP_LABEL;
-    renderQueueAdd(fid, txt);
+    auto sprite = std::make_shared<RenderCachedTexture>();
+    sprite->m_texture = ship.wreck.get();
+    sprite->m_width = ship.wreck->w;
+    sprite->m_height = ship.wreck->h;
+    sprite->m_x = ship.centerX + xShift - sprite->m_width * .5f;
+    sprite->m_y = ship.centerY - sprite->m_height * .5f;
+    sprite->m_z = Z_SHIP_HULL;
+    renderQueueAdd(frame, sprite);
 }
 
 
@@ -1467,12 +1531,23 @@ void DartfleetGame::renderFirstTeamRevealBanner()
 }
 
 
+bool DartfleetGame::showingFinalImpact() const
+{
+    // Scoring ends immediately. Leave the radar visible through the final blast.
+    return m_phase == DartfleetPhase::GameOver && m_shipSunkTimer > SHIP_SUNK_BANNER_SECS - 1.3f;
+}
+
+
 void DartfleetGame::renderShipSunkBanner()
 {
-    std::string heading = teamName(m_lastSunkTeamIdx);
-    std::string sizeStr = std::to_string(m_teams[m_lastSunkTeamIdx].ships[m_lastSunkShipIdx].size);
-    std::string msg     = "BB-" + sizeStr + " SUNK!";
-    renderAnnouncementBanner(getFrameId(), m_largeFontId, heading, msg, COLOR_HIT_ORANGE);
+    const auto& ship = m_teams[m_lastSunkTeamIdx].ships[m_lastSunkShipIdx];
+    const UI::Canvas ui{getFrameId(), m_fontId, GameLayout::OVERLAY_Z};
+    ui.box(851, 365, 218, 202, Palette::BG_PANEL);
+    ui.box(851, 365, 218, 5, COLOR_HIT_ORANGE);
+    ui.text(teamName(m_lastSunkTeamIdx), 960, 399, 190, .86f, Palette::TEXT_DIM, UI::Align::Center);
+    renderRadarImage(m_hulls[ship.size-2], 960, 450, 45*ship.size, 45, GameLayout::OVERLAY_Z+1);
+    ui.text(SHIP_CLASSES[ship.size-2], 960, 497, 190, .96f, Palette::TEXT, UI::Align::Center);
+    ui.text("SUNK", 960, 536, 190, 1.23f, COLOR_HIT_ORANGE, UI::Align::Center);
 }
 
 

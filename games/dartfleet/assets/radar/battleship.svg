@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="432" height="108" viewBox="0 0 400 100">
+<defs>
+  <linearGradient id="hull" x1="0%" y1="0%" x2="0%" y2="100%">
+    <stop offset="0" stop-color="#e1f6f6"/><stop offset=".18" stop-color="#92bacb"/>
+    <stop offset=".5" stop-color="#5e849d"/><stop offset=".83" stop-color="#405e77"/>
+    <stop offset="1" stop-color="#24364c"/>
+  </linearGradient>
+</defs>
+<path d="M5 26L40 14H82L98 7H279L301 14L351 22L396 50L351 78L301 86L279 93H98L82 86H40L5 74Z" fill="url(#hull)" stroke="#071522" stroke-width="8" stroke-linejoin="round"/>
+<path d="M9 28L42 18H87L101 11H276L301 18L350 26L388 50L350 73L301 82L276 89H101L86 82H42L9 72Z" fill="none" stroke="#cae7ed" stroke-width="3"/>
+<path d="M24 34L59 22H288L341 30L376 50L341 70L288 78H59L24 66Z" fill="#344c64" stroke="#13293b" stroke-width="4"/>
+<path d="M72 27H268L304 39V62L268 73H72Z" fill="#57768b"/>
+<path d="M36 18L60 18L42 30H23ZM36 82L60 82L42 70H23ZM316 22L328 24L315 31L304 30ZM316 78L328 76L315 69L304 70Z" fill="#f9bf55"/>
+<path d="M118 24H267M118 76H267" stroke="#b0ccdd" stroke-width="4" stroke-dasharray="7 7"/>
+<g fill="#172f42" stroke="#071522" stroke-width="3">
+  <path d="M76 30H101L114 39V61L101 70H76L66 57V43Z"/>
+  <path d="M315 30H290L277 39V61L290 70H315L325 57V43Z"/>
+  <path d="M169 29L190 19H216L233 34V66L216 81H190L169 71Z"/>
+</g>
+<g stroke="#0b1a29" stroke-width="8"><path d="M8 40H89M8 50H89M8 60H89M301 40H357M301 50H365M301 60H357"/></g>
+<path d="M8 38H89M8 48H89M8 58H89M301 38H357M301 48H365M301 58H357" stroke="#bdd9df" stroke-width="3"/>
+<g fill="url(#hull)" stroke="#0a2032" stroke-width="4">
+  <path d="M78 34H97L108 42V58L97 66H78Z"/>
+  <path d="M311 34H293L282 42V58L293 66H311Z"/>
+  <path d="M178 31L207 21L222 36V64L207 79L178 69Z"/>
+</g>
+<path d="M200 13H211V87H200ZM182 36H217V64H182Z" fill="#132a40"/>
+<path d="M187 39H211V56H187Z" fill="#bcd9e2"/>
+<path d="M212 34L218 40V60L212 66Z" fill="#59f5d9"/>
+<g fill="#102435" stroke="#bddeea" stroke-width="3">
+ <circle cx="126" cy="50" r="9"/><circle cx="268" cy="50" r="9"/>
+ <circle cx="199" cy="49" r="8"/>
+</g>
+<path d="M105 16h16M105 84h16M261 16h16M261 84h16" stroke="#ffe7ad" stroke-width="5"/>
+</svg>

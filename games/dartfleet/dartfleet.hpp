@@ -12,6 +12,7 @@
 #define DARTFLEET_HPP
 
 #include "game_lib/game.hpp"
+#include "frame/image.hpp"
 #include "game_lib/sound_player.hpp"
 #include "game_lib/game_helpers.hpp"
 #include "game_lib/entities/dart_board.hpp"
@@ -66,6 +67,7 @@ struct DartfleetCell
     float localOffsetX = 0.0f;  // distance along ship's local +X axis
     float localOffsetY = 0.0f;  // always 0 for ships laid out in a line
     bool  hit          = false;
+    float impactLeft   = 0.0f; // seconds, including the cannon-to-impact delay
 };
 
 
@@ -79,6 +81,7 @@ struct DartfleetShip
     float                      cellSize  = 36.0f; // pixels per side
     std::vector<DartfleetCell> cells;
     bool                       sunk      = false;
+    std::shared_ptr<SDL_Texture> wreck; // frozen hull and contacts, created on first reveal
 };
 
 
@@ -162,7 +165,10 @@ class DartfleetGame : public Game
         void renderBoardOverlays(uint8_t boardSideIdx, bool revealUnsunkShips, bool playPhase);
         void renderShipOutline(const DartfleetShip& s, Color edgeColor,
                                uint32_t z, bool filled, float xShift);
-        void renderSunkShip(const DartfleetShip& s, float xShift);
+        void renderRadarImage(ImageID id, float cx, float cy, float width, float height,
+                              uint32_t layer);
+        void renderWreck(DartfleetShip& ship, float xShift);
+        bool showingFinalImpact() const;
         void renderMissX(float x, float y, uint32_t z);
         void renderActiveSideHighlight();
         void renderPlacementHints();
@@ -187,6 +193,9 @@ class DartfleetGame : public Game
         DartBoard  m_boardLeft;
         DartBoard  m_boardRight;
         InputHints m_inputHints;
+        // Indexed by ship size minus two (patrol, submarine, battleship).
+        std::array<ImageID, 3> m_hulls{INVALID_IMAGE_ID, INVALID_IMAGE_ID, INVALID_IMAGE_ID};
+        ImageID m_hitMarker = INVALID_IMAGE_ID;
 
         // ── Teams ──────────────────────────────────────────────────────
         // Team mode:    teams from players module (must be exactly 2)
@@ -203,7 +212,7 @@ class DartfleetGame : public Game
         uint8_t        m_lastSunkTeamIdx   = 0;
         uint8_t        m_lastSunkShipIdx   = 0;
         float          m_phaseTimer        = 0.0f;  // FirstTeamReveal countdown
-        float          m_shipSunkTimer     = 0.0f;  // counts up while banner shown
+        float          m_shipSunkTimer     = 0.0f;  // counts down while banner shown
         bool           m_waitingForCollect = false;
         bool           m_pulseOn           = true;
         float          m_pulseTimer        = 0.0f;
