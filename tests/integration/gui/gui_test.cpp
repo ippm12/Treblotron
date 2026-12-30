@@ -98,7 +98,7 @@ int main(int argc, char**)
     fleet->m_phase = DartfleetPhase::PlayerTurn;
     fleet->m_throwsRemainingInVolley = 3;
     for(auto hull : fleet->m_hulls) assert(hull != INVALID_IMAGE_ID);
-    assert(fleet->m_hitMarker != INVALID_IMAGE_ID);
+    assert(fleet->m_hitMarker != INVALID_IMAGE_ID && fleet->m_missMarker != INVALID_IMAGE_ID);
     auto& left = fleet->m_teams[1];
     auto& right = fleet->m_teams[0];
     auto place = [&](int team, int index, float dx, float dy, float angle, int hits) {
@@ -156,7 +156,7 @@ int main(int argc, char**)
     for(const auto& cell : battleship.cells) assert(cell.impactLeft == 0);
     capture(gm, "fleet-wrecks", bench);
 
-    assert(battleship.wreck && right.ships[1].wreck && !right.ships[0].wreck);
+    assert(battleship.revealedHull && right.ships[1].revealedHull && !right.ships[0].revealedHull);
     fleet->onDartsCollected();
     fire(right.ships[0], 1);
     fleet->update(.25f);
@@ -175,7 +175,16 @@ int main(int argc, char**)
     capture(gm, "fleet-victory-hit", false);
     for(int i = 0; i < 5; ++i) fleet->update(.25f);
     assert(!fleet->showingFinalImpact());
-    capture(gm, "fleet-victory", false);
+    assert(!right.ships[0].revealedHull && !right.ships[2].revealedHull);
+    capture(gm, "fleet-victory", bench);
+    for(const auto& team : fleet->m_teams)
+        for(const auto& ship : team.ships) assert(ship.revealedHull);
+    assert(!right.ships[0].sunk && !right.ships[0].cells[2].hit && !right.ships[2].sunk);
+    assert(left.misses.size() == 1 && right.misses.size() == 2);
+    fleet->onKeyDown(SDLK_DOWN);
+    assert(fleet->m_gameOverCursor == 1);
+    fleet->onGamepadButton(SDL_GAMEPAD_BUTTON_DPAD_UP, true);
+    assert(fleet->m_gameOverCursor == 0);
 
     for(auto name : {"Jamie", "Alex"}) assert(createPlayer(name) != INVALID_PLAYER_ID);
     auto x = std::make_shared<X01Game>(X01Variant::V501,X01InOutRule::Double,X01InOutRule::Any,3);

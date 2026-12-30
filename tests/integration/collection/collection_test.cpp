@@ -236,6 +236,53 @@ static void testDartfleet(VolleySize volley, int budget)
     game.shutdown();
 }
 
+static void testDartfleetRadius()
+{
+    for(auto size : {FleetSize::Small, FleetSize::Default, FleetSize::Large})
+    {
+        DartfleetGame game(false, size, size, VolleySize::Three);
+        assert(game.init(INVALID_FRAME_ID) == STATUS_OK);
+        game.m_phase = DartfleetPhase::PlayerTurn;
+        game.m_throwsRemainingInVolley = 3;
+        auto& board = game.m_teams[1];
+        auto& ship = board.ships[0];
+        float cx, cy, edge, unused;
+        game.polarToBoardPixels(1, 0, 0, cx, cy);
+        game.polarToBoardPixels(1, 0, 1, edge, unused);
+        ship.centerX = cx;
+        ship.centerY = cy;
+        ship.rotation = .63f;
+        // Keep the other ships clear of the shots near the bow.
+        board.ships[1].centerY = cy - 145;
+        board.ships[2].centerY = cy - 75;
+        const float half = ship.cellSize / 2, radius = game.SHOT_RADIUS;
+        auto fire = [&](float x, float y) {
+            const float angle = (std::atan2(y, x) + ship.rotation) * 180.f / 3.14159265f;
+            game.processDart({angle, std::hypot(x, y) / (edge - cx)});
+        };
+        // Both axes are within range, but the corner lies outside the circle.
+        fire(4*half + .8f*radius, half + .8f*radius);
+        assert(board.misses.size() == 1 && !ship.cells[3].hit);
+        fire(4*half + .6f*radius, half + .6f*radius);
+        assert(board.misses.size() == 1 && ship.cells[3].hit);
+        // The earlier section in iteration order is grazed. The direct hit wins.
+        fire(3, 0);
+        assert(ship.cells[2].hit && !ship.cells[1].hit);
+        assert(game.awaitingCollection());
+        game.onDartsCollected();
+        for(int i = 0; i < 3; ++i) game.onMissedThrow();
+        game.onDartsCollected();
+        fire(3, 0); // A repeat can reach the neighboring intact section.
+        assert(ship.cells[1].hit && !ship.cells[0].hit);
+        fire(-3*half, half + radius + .5f);
+        assert(board.misses.size() == 2 && !ship.sunk);
+        fire(-3*half, half + radius - .5f);
+        assert(board.misses.size() == 2 && ship.sunk && game.awaitingCollection());
+        game.shutdown();
+    }
+    std::cout << "PASS Dartfleet shot radius, rotated corners and single-section damage\n";
+}
+
 static void testMissControls()
 {
     assert(initializeGameManager() == STATUS_OK);
@@ -334,6 +381,7 @@ int main()
     testDartfleet(VolleySize::Two,2);
     testDartfleet(VolleySize::Three,3);
     testDartfleet(VolleySize::Salvo,3);
+    testDartfleetRadius();
     testMissControls();
     testCricketTeamScoring();
     shutdownPlayersModule();

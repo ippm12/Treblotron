@@ -69,7 +69,7 @@ static constexpr float PULSE_PERIOD           = 1.0f;
 // Z-order layers (above board labels at ~7, below overlay banners at 500)
 static constexpr uint32_t Z_SHIP_HULL    = 50;
 static constexpr uint32_t Z_HIT_CIRCLE   = 51;
-static constexpr uint32_t Z_MISS_X       = 52;
+static constexpr uint32_t Z_MISS_RING    = 52;
 static constexpr uint32_t Z_PLACEMENT    = 60;
 static constexpr uint32_t Z_TOP_STRIP    = 90;
 static constexpr uint32_t Z_HINTS        = 90;
@@ -79,7 +79,6 @@ static constexpr uint32_t Z_NO_PEEK      = 1000;
 static constexpr Color COLOR_TEAM0       = Palette::TEAM0;
 static constexpr Color COLOR_TEAM1       = Palette::TEAM1;
 static constexpr Color COLOR_HIT_ORANGE  = Palette::WARNING;
-static constexpr Color COLOR_MISS_PURPLE = Palette::MARKER;
 static constexpr Color COLOR_VALID       = Palette::CONFIRM;
 static constexpr Color COLOR_INVALID     = Palette::INVALID;
 static constexpr Color COLOR_DIM         = Palette::TEXT_DIM;
@@ -126,6 +125,7 @@ Status DartfleetGame::init(FrameID frameId)
         m_hulls[1] = loadImage("assets/games/dartfleet/radar/submarine.svg");
         m_hulls[2] = loadImage("assets/games/dartfleet/radar/battleship.svg");
         m_hitMarker = loadImage("assets/games/dartfleet/radar/hit.svg");
+        m_missMarker = loadImage("assets/games/dartfleet/radar/miss.svg");
     }
 
     // Two boards side-by-side.
@@ -209,7 +209,7 @@ void DartfleetGame::shutdown()
     m_operator.close();
     m_inputHints.shutdown();
     for(auto& team : m_teams)
-        for(auto& ship : team.ships) ship.wreck.reset();
+        for(auto& ship : team.ships) ship.revealedHull.reset();
     for(auto& hull : m_hulls)
     {
         if(hull != INVALID_IMAGE_ID) unloadImage(hull);
@@ -217,6 +217,8 @@ void DartfleetGame::shutdown()
     }
     if(m_hitMarker != INVALID_IMAGE_ID) unloadImage(m_hitMarker);
     m_hitMarker = INVALID_IMAGE_ID;
+    if(m_missMarker != INVALID_IMAGE_ID) unloadImage(m_missMarker);
+    m_missMarker = INVALID_IMAGE_ID;
 
     if(m_largeFontId != INVALID_FONT_ID) { unloadFont(m_largeFontId); m_largeFontId = INVALID_FONT_ID; }
     if(m_fontId      != INVALID_FONT_ID) { unloadFont(m_fontId);      m_fontId      = INVALID_FONT_ID; }
@@ -464,7 +466,7 @@ void DartfleetGame::render()
         else                 m_boardRight.enqueueRender(fid, true);
 
         renderTopStrip();
-        renderBoardOverlays(placingTeam, /*revealUnsunkShips*/ true, /*playPhase*/ false);
+        renderBoardOverlays(placingTeam);
         renderPlacementHints();
         return;
     }
@@ -482,20 +484,20 @@ void DartfleetGame::render()
         return;
     }
 
-    if(m_phase == DartfleetPhase::GameOver && !showingFinalImpact())
-    {
-        renderGameOver();
-        renderGameOverHints();
-        return;
-    }
-
     // From FirstTeamReveal onward, both boards are visible (radar mode).
     m_boardLeft.enqueueRender(fid, true);
     m_boardRight.enqueueRender(fid, true);
 
     renderTopStrip();
-    renderBoardOverlays(0, /*revealUnsunkShips*/ false, /*playPhase*/ true);
-    renderBoardOverlays(1, /*revealUnsunkShips*/ false, /*playPhase*/ true);
+    renderBoardOverlays(0);
+    renderBoardOverlays(1);
+
+    if(showingResults())
+    {
+        renderGameOver();
+        renderGameOverHints();
+        return;
+    }
 
     if(m_phase == DartfleetPhase::PlayerTurn)
     {
@@ -870,69 +872,60 @@ void DartfleetGame::processDart(const DartPosition& pos)
     float wx, wy;
     polarToBoardPixels(defender, pos.angle, pos.normalizedRadius, wx, wy);
 
-    bool registered = false;
-    Shot shot = Shot::Miss;
     auto& dst = m_teams[defender];
-
-    for(uint8_t shipIdx = 0; shipIdx < dst.ships.size(); shipIdx++)
+    Shot shot = Shot::Miss;
+    float nearest = SHOT_RADIUS * SHOT_RADIUS;
+    int targetShip = -1, targetCell = -1;
+    for(int i = 0; i < static_cast<int>(dst.ships.size()); ++i)
     {
-        auto& ship = dst.ships[shipIdx];
-
-        // Transform world point into ship-local space.
-        float dx = wx - ship.centerX;
-        float dy = wy - ship.centerY;
-        float c  = std::cos(ship.rotation);
-        float si = std::sin(ship.rotation);
-        float lx =  dx * c + dy * si;
-        float ly = -dx * si + dy * c;
-
-        for(uint8_t cellIdx = 0; cellIdx < ship.cells.size(); cellIdx++)
+        const auto& ship = dst.ships[i];
+        const float dx = wx - ship.centerX, dy = wy - ship.centerY;
+        const float c = std::cos(ship.rotation), s = std::sin(ship.rotation);
+        const float lx = dx * c + dy * s, ly = -dx * s + dy * c;
+        const float half = ship.cellSize * .5f;
+        for(int j = 0; j < static_cast<int>(ship.cells.size()); ++j)
         {
-            auto& cell = ship.cells[cellIdx];
-
-            float ddx = std::fabs(lx - cell.localOffsetX);
-            float ddy = std::fabs(ly - cell.localOffsetY);
-            float half = ship.cellSize * 0.5f;
-            if(ddx <= half && ddy <= half)
+            const auto& cell = ship.cells[j];
+            // Distance to the closest point on the rotated square. Using
+            // both axes keeps the shot circular even at the hull corners.
+            const float x = std::max(0.f, std::abs(lx - cell.localOffsetX) - half);
+            const float y = std::max(0.f, std::abs(ly - cell.localOffsetY) - half);
+            const float dist2 = x*x + y*y;
+            if(ship.sunk || cell.hit)
             {
-                if(ship.sunk || cell.hit)
-                {
-                    // Still a miss for scoring. Check adjacent cells on a shared edge.
-                    shot = Shot::Ricochet;
-                    continue;
-                }
-                shot = Shot::Hit;
-                cell.hit = true;
-                cell.impactLeft = FleetImpact::lifetime;
-                registered = true;
-
-                // Check if all cells now hit → ship sunk.
-                bool allHit = true;
-                for(const auto& cc : ship.cells) if(!cc.hit) { allHit = false; break; }
-                if(allHit)
-                {
-                    shot = Shot::Sunk;
-                    ship.sunk = true;
-                    // Only a destroyed ship can reveal neighboring cells. Send a
-                    // short chain of secondary blasts outward from the final hit.
-                    for(int i = 0; i < ship.size; ++i)
-                        ship.cells[i].impactLeft = FleetImpact::lifetime + .075f * std::abs(i - cellIdx);
-                    m_lastSunkTeamIdx = defender;
-                    m_lastSunkShipIdx = shipIdx;
-                    m_shipSunkTimer   = SHIP_SUNK_BANNER_SECS;
-                }
-                break;
+                if(dist2 == 0) shot = Shot::Ricochet;
+                continue;
             }
+            // A direct hit beats a graze, even across two nearby ships.
+            if(dist2 > nearest || (dist2 == nearest && targetShip >= 0)) continue;
+            nearest = dist2;
+            targetShip = i;
+            targetCell = j;
         }
-        if(registered) break;
     }
 
-    if(!registered)
+    if(targetShip < 0)
     {
-        DartfleetMiss miss;
-        miss.x = wx;
-        miss.y = wy;
-        dst.misses.push_back(miss);
+        dst.misses.push_back({wx, wy});
+    }
+    else
+    {
+        auto& ship = dst.ships[targetShip];
+        auto& cell = ship.cells[targetCell];
+        shot = Shot::Hit;
+        cell.hit = true;
+        cell.impactLeft = FleetImpact::lifetime;
+        if(std::all_of(ship.cells.begin(), ship.cells.end(), [](const auto& c) { return c.hit; }))
+        {
+            shot = Shot::Sunk;
+            ship.sunk = true;
+            // Send secondary blasts outward from the final hit.
+            for(int i = 0; i < ship.size; ++i)
+                ship.cells[i].impactLeft = FleetImpact::lifetime + .075f * std::abs(i - targetCell);
+            m_lastSunkTeamIdx = defender;
+            m_lastSunkShipIdx = static_cast<uint8_t>(targetShip);
+            m_shipSunkTimer = SHIP_SUNK_BANNER_SECS;
+        }
     }
 
     // Consume one dart from the active volley.
@@ -986,7 +979,7 @@ void DartfleetGame::onDartsCollected()
 void DartfleetGame::onMissedThrow()
 {
     // Mark one dart in the volley as missed: just decrement the counter.
-    // No miss-X overlay since we don't know where the dart actually went.
+    // No radius overlay since we don't know where the dart actually went.
     if(m_phase != DartfleetPhase::PlayerTurn) return;
     if(m_waitingForCollect)                   return;
     if(m_throwsRemainingInVolley == 0)        return;
@@ -1087,17 +1080,21 @@ void DartfleetGame::renderTopStrip()
     const UI::Canvas ui{getFrameId(), m_fontId, Z_TOP_STRIP};
     const UI::Canvas large{getFrameId(), m_largeFontId, Z_TOP_STRIP};
     const bool placing = m_phase == DartfleetPhase::PlacementTeam0 || m_phase == DartfleetPhase::PlacementTeam1;
+    const bool final = showingResults();
     const int active = placing ? placingTeamFromPhase(m_phase) : m_attackingTeam;
     ui.box(0, 0, 1920, 136, Palette::BG_PANEL);
-    large.text("Dartfleet", 960, 55, 380, .54f, Palette::TEXT, UI::Align::Center);
-    ui.text(placing ? "FLEET SETUP" : "BATTLE RADAR", 960, 105, 360, .9f, Palette::SELECT, UI::Align::Center);
+    large.text(final ? teamName(m_winnerTeamIdx) : "Dartfleet", 960, 55, 380, .54f,
+               final ? Palette::WARNING : Palette::TEXT, UI::Align::Center);
+    ui.text(final ? "MATCH WINNER" : placing ? "FLEET SETUP" : "BATTLE RADAR", 960, 105, 360, .9f,
+            final ? Palette::WARNING : Palette::SELECT, UI::Align::Center);
     for(int i = 0; i < 2; ++i)
     {
         if(placing && active != i) continue;
         const float cx = boardCenterX(i);
-        const bool current = active == i;
+        const bool current = !final && active == i;
         large.text(m_teamNames[i], cx, 54, 447, .55f, current ? Palette::SELECT : Palette::TEXT, UI::Align::Center);
-        ui.text(placing ? "Placing ships" : current ? "Attacking" : "Defending",
+        ui.text(final ? "Shots at " + teamName(1-i) + "'s fleet" :
+                placing ? "Placing ships" : current ? "Attacking" : "Defending",
                 cx, 104, 395, .97f, Palette::TEXT_DIM, UI::Align::Center);
         if(placing) continue;
         int sunk = 0, hits = 0;
@@ -1136,36 +1133,24 @@ void DartfleetGame::renderTopStrip()
 // Rendering — board overlays (ships, hits, misses)
 // ============================================================================
 
-void DartfleetGame::renderBoardOverlays(uint8_t boardSideIdx, bool revealUnsunkShips, bool playPhase)
+void DartfleetGame::renderBoardOverlays(uint8_t boardSideIdx)
 {
-    // During play, each screen side is the corresponding team's RADAR — it
-    // shows their attacks landing on the *opposing* team's hidden fleet.
-    // We translate the defender-side coordinates over to the attacker's
-    // board with a horizontal shift.
-    uint8_t shipsOwnerIdx;
-    float   xShift;
-    if(playPhase)
-    {
-        shipsOwnerIdx = (boardSideIdx == 0) ? 1 : 0;
-        xShift        = boardCenterX(boardSideIdx) - boardCenterX(shipsOwnerIdx);
-    }
-    else
-    {
-        shipsOwnerIdx = boardSideIdx;
-        xShift        = 0.0f;
-    }
-
+    const bool placing = m_phase == DartfleetPhase::PlacementTeam0 || m_phase == DartfleetPhase::PlacementTeam1;
+    const bool final = showingResults();
+    const uint8_t shipsOwnerIdx = placing ? boardSideIdx : 1 - boardSideIdx;
+    const float xShift = boardCenterX(boardSideIdx) - boardCenterX(shipsOwnerIdx);
     auto& st = m_teams[shipsOwnerIdx];
 
-    // Reveal the hull only when every cell has been hit.
     for(uint8_t shipIdx = 0; shipIdx < st.ships.size(); shipIdx++)
     {
         auto& ship = st.ships[shipIdx];
-        if(ship.sunk)
+        if(ship.sunk || final)
         {
-            renderWreck(ship, xShift);
+            renderRevealedHull(ship, xShift);
+            if(!ship.revealedHull) // Renderer without target texture support.
+                renderShipOutline(ship, COLOR_DIM, Z_SHIP_HULL - 1, false, xShift);
         }
-        else if(revealUnsunkShips)
+        else if(placing)
         {
             // Placement view: draw ship outlines for the placing team.
             bool isActive  = (shipIdx == m_activeShipIdx);
@@ -1178,10 +1163,10 @@ void DartfleetGame::renderBoardOverlays(uint8_t boardSideIdx, bool revealUnsunkS
         }
     }
 
-    // A cached wreck already includes its circular contacts.
+    // The cached hull already includes its circular contacts.
     for(const auto& ship : st.ships)
     {
-        if(ship.wreck) continue;
+        if(ship.revealedHull) continue;
         for(uint8_t c = 0; c < ship.cells.size(); c++)
         {
             if(!ship.cells[c].hit) continue;
@@ -1205,11 +1190,8 @@ void DartfleetGame::renderBoardOverlays(uint8_t boardSideIdx, bool revealUnsunkS
         }
     }
 
-    // Purple X for misses (these were thrown by the team attacking shipsOwnerIdx).
     for(const auto& miss : st.misses)
-    {
-        renderMissX(miss.x + xShift, miss.y, Z_MISS_X);
-    }
+        renderRadarImage(m_missMarker, miss.x + xShift, miss.y, 2 * SHOT_RADIUS, 2 * SHOT_RADIUS, Z_MISS_RING);
 
     // Queue effects last so every blast draws over its own marker and deck.
     for(const auto& ship : st.ships)
@@ -1298,17 +1280,17 @@ void DartfleetGame::renderRadarImage(ImageID id, float cx, float cy, float width
 }
 
 
-void DartfleetGame::renderWreck(DartfleetShip& ship, float xShift)
+void DartfleetGame::renderRevealedHull(DartfleetShip& ship, float xShift)
 {
     const auto frame = getFrameId();
-    if(!ship.wreck)
+    if(!ship.revealedHull)
     {
-        // A sunk ship never moves. Cache a tightly cropped, rotated sprite
-        // once and leave the live explosions on a separate layer.
+        // Cache the hull and its final hits together. Explosions stay on a
+        // separate layer so they can animate without redrawing the hull.
         auto* renderer = getFrameRenderer(frame);
         auto* hull = getImageTexture(frame, m_hulls[ship.size-2]);
         auto* marker = getImageTexture(frame, m_hitMarker);
-        if(!hull || !marker) return; // The normal hit circles remain available.
+        if(!hull || !marker) return;
         const float h = ship.cellSize, w = h * ship.size;
         const float c = std::abs(std::cos(ship.rotation)), s = std::abs(std::sin(ship.rotation));
         const int width = 2 + static_cast<int>(std::ceil(w*c + h*s));
@@ -1329,6 +1311,7 @@ void DartfleetGame::renderWreck(DartfleetShip& ship, float xShift)
         const float d = h * .43f;
         for(uint8_t i = 0; i < ship.size && ok; ++i)
         {
+            if(!ship.cells[i].hit) continue;
             float x, y;
             shipCellWorldCenter(ship, i, x, y);
             const SDL_FRect dot{cx + x - ship.centerX - d*.5f, cy + y - ship.centerY - d*.5f, d, d};
@@ -1336,13 +1319,13 @@ void DartfleetGame::renderWreck(DartfleetShip& ship, float xShift)
         }
         SDL_SetRenderTarget(renderer, previous);
         if(!ok) return;
-        ship.wreck = std::move(target);
+        ship.revealedHull = std::move(target);
     }
 
     auto sprite = std::make_shared<RenderCachedTexture>();
-    sprite->m_texture = ship.wreck.get();
-    sprite->m_width = ship.wreck->w;
-    sprite->m_height = ship.wreck->h;
+    sprite->m_texture = ship.revealedHull.get();
+    sprite->m_width = ship.revealedHull->w;
+    sprite->m_height = ship.revealedHull->h;
     sprite->m_x = ship.centerX + xShift - sprite->m_width * .5f;
     sprite->m_y = ship.centerY - sprite->m_height * .5f;
     sprite->m_z = Z_SHIP_HULL;
@@ -1369,29 +1352,6 @@ void DartfleetGame::renderActiveSideHighlight()
     bar->m_width  = BAR_W;
     bar->m_height = BOTTOM - TOP_Y;
     renderQueueAdd(fid, bar);
-}
-
-
-void DartfleetGame::renderMissX(float x, float y, uint32_t z)
-{
-    FrameID fid = getFrameId();
-    std::string sym = "X";
-    TTF_Font* font = getFont(m_fontId);
-    int w = 0, h = 0;
-    if(font) TTF_GetStringSize(font, sym.c_str(), 0, &w, &h);
-    float scale = 1.1f;
-
-    auto txt = std::make_shared<RenderText>();
-    txt->m_text     = sym;
-    txt->m_color    = COLOR_MISS_PURPLE;
-    txt->m_fontId   = m_fontId;
-    txt->m_rotation = 0.0f;
-    txt->m_scaleX   = scale;
-    txt->m_scaleY   = scale;
-    txt->m_x        = x - static_cast<float>(w) * 0.5f * scale;
-    txt->m_y        = y - static_cast<float>(h) * 0.5f * scale;
-    txt->m_z        = z;
-    renderQueueAdd(fid, txt);
 }
 
 
@@ -1422,7 +1382,7 @@ void DartfleetGame::renderGameOverHints()
         { SDLK_UP,     SDL_GAMEPAD_BUTTON_DPAD_UP,    "select"  },
         { SDLK_RETURN, SDL_GAMEPAD_BUTTON_SOUTH,      "confirm" },
     };
-    m_inputHints.render(getFrameId(), m_fontId, 30.0f, HINTS_Y,
+    m_inputHints.render(getFrameId(), m_fontId, 1350, 936,
                         GameLayout::OVERLAY_Z + 5, hints);
 }
 
@@ -1538,6 +1498,12 @@ bool DartfleetGame::showingFinalImpact() const
 }
 
 
+bool DartfleetGame::showingResults() const
+{
+    return m_phase == DartfleetPhase::GameOver && !showingFinalImpact();
+}
+
+
 void DartfleetGame::renderShipSunkBanner()
 {
     const auto& ship = m_teams[m_lastSunkTeamIdx].ships[m_lastSunkShipIdx];
@@ -1553,6 +1519,19 @@ void DartfleetGame::renderShipSunkBanner()
 
 void DartfleetGame::renderGameOver()
 {
-    renderGameOverOverlay(getFrameId(), m_largeFontId, m_fontId,
-                          teamName(m_winnerTeamIdx), m_gameOverCursor);
+    const UI::Canvas ui{getFrameId(), m_fontId, GameLayout::OVERLAY_Z};
+    ui.box(0, 864, 1920, 216, Palette::BG_PANEL);
+    ui.box(0, 864, 1920, 3, Palette::LINE);
+    renderRadarImage(m_hitMarker, 294, 962, 36, 36, ui.layer + 1);
+    ui.text("Hit", 326, 962, 100);
+    renderRadarImage(m_missMarker, 440, 962, 2 * SHOT_RADIUS, 2 * SHOT_RADIUS, ui.layer + 1);
+    ui.text("Miss radius", 472, 962, 200);
+    for(int i = 0; i < 2; ++i)
+    {
+        const bool selected = i == m_gameOverCursor;
+        const float y = 886 + 84 * i;
+        ui.box(742, y, 436, 72, selected ? Palette::SELECT : Palette::BG_RAISED);
+        ui.text(i ? "Main menu" : "Play again", 960, y + 36, 400, 1.15f,
+                selected ? Palette::BG : Palette::TEXT, UI::Align::Center);
+    }
 }

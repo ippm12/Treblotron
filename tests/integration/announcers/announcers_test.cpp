@@ -180,18 +180,23 @@ static void testFleet()
     expectEffect(radio, "miss-a", 0, .75f);
     game.onDartsCollected();
     expectEffect(fx, "turn", 0, .18f);
+    game.processDart({90, .8f}); // A located water miss uses the other splash.
+    expectClips(fx, {"cannon-b"});
+    expectEffect(fx, "miss-b", 1, .20f);
+    expectEffect(radio, "miss-b", 0, .75f);
+    assert(game.m_teams[0].misses.size() == 1);
     game.m_attackingTeam = 0;
     for(auto& cell : ship.cells) cell.hit = true;
     ship.cells[0].hit = false;
     game.processDart({0, 0});
-    expectClips(fx, {"cannon-b"});
+    expectClips(fx, {"cannon-a"});
     expectEffect(fx, "sink", 1, .20f);
     expectEffect(radio, "battleship", 0, .85f);
     assert(ship.sunk);
     ship.cells[0].hit = ship.sunk = false;
     ships[1].sunk = ships[2].sunk = true;
     game.processDart({0, 0});
-    expectClips(fx, {"cannon-a"});
+    expectClips(fx, {"cannon-b"});
     expectEffect(fx, "victory", 1, .20f);
     expectEffect(radio, "victory", 0, 1.1f);
     assert(game.m_phase == DartfleetPhase::GameOver);

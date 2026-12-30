@@ -2,10 +2,9 @@
  * dartfleet.hpp
  *
  * Dartfleet — naval-combat dart game. Two teams secretly place a fleet
- * of three ships (sizes 2, 3, 4) on top of a dartboard, then take turns
- * throwing one dart per turn at the opposing fleet. Cells reveal as
- * misses (purple X) or hits (orange dot); ships only fully reveal when
- * sunk. First team to sink the opposing fleet wins.
+ * of three ships (sizes 2, 3, 4) on top of a dartboard, then fire volleys
+ * at the opposing fleet. A shot can hit one section in its radius.
+ * Ships reveal when sunk or when the match ends.
  */
 
 #ifndef DARTFLEET_HPP
@@ -81,11 +80,11 @@ struct DartfleetShip
     float                      cellSize  = 36.0f; // pixels per side
     std::vector<DartfleetCell> cells;
     bool                       sunk      = false;
-    std::shared_ptr<SDL_Texture> wreck; // frozen hull and contacts, created on first reveal
+    std::shared_ptr<SDL_Texture> revealedHull; // frozen hull and contacts, cached on first reveal
 };
 
 
-/** A purple miss marker on a defender's board. */
+/** The center of a missed shot on a defender's board. */
 struct DartfleetMiss
 {
     float x = 0.0f;
@@ -145,6 +144,7 @@ class DartfleetGame : public Game
         GameAudioOptions m_audio;
         SoundPlayer m_effects;
         SoundPlayer m_operator;
+        static constexpr float SHOT_RADIUS = 18.f; // logical board pixels, same for both teams
         void processDart(const DartPosition& pos);
         void advanceTurn();
         bool currentDefenderAllSunk() const;
@@ -157,19 +157,16 @@ class DartfleetGame : public Game
 
         // ── Rendering ──────────────────────────────────────────────────
         void renderTopStrip();
-        // Renders the overlays for one screen side. During placement the
-        // placing team's own ships go on that side. During play the OPPOSING
-        // team's ships are tracked here as the attacker's radar — their
-        // sunk hulls, hit cells, and the attacker's misses all render here
-        // shifted from the defender-side coordinates.
-        void renderBoardOverlays(uint8_t boardSideIdx, bool revealUnsunkShips, bool playPhase);
+        // Placement shows the home fleet. Radar always shows the attacker's
+        // shots against the opposing fleet, including the final reveal.
+        void renderBoardOverlays(uint8_t boardSideIdx);
         void renderShipOutline(const DartfleetShip& s, Color edgeColor,
                                uint32_t z, bool filled, float xShift);
         void renderRadarImage(ImageID id, float cx, float cy, float width, float height,
                               uint32_t layer);
-        void renderWreck(DartfleetShip& ship, float xShift);
+        void renderRevealedHull(DartfleetShip& ship, float xShift);
         bool showingFinalImpact() const;
-        void renderMissX(float x, float y, uint32_t z);
+        bool showingResults() const;
         void renderActiveSideHighlight();
         void renderPlacementHints();
         void renderGameOverHints();
@@ -196,6 +193,7 @@ class DartfleetGame : public Game
         // Indexed by ship size minus two (patrol, submarine, battleship).
         std::array<ImageID, 3> m_hulls{INVALID_IMAGE_ID, INVALID_IMAGE_ID, INVALID_IMAGE_ID};
         ImageID m_hitMarker = INVALID_IMAGE_ID;
+        ImageID m_missMarker = INVALID_IMAGE_ID;
 
         // ── Teams ──────────────────────────────────────────────────────
         // Team mode:    teams from players module (must be exactly 2)
