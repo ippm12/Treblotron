@@ -22,6 +22,7 @@ Settings, calibration and captures are stored per user, not next to the program:
 
 ```
 config/board_alignment.json   accepted automatic rig and active mode
+config/high_scores.json       saved player and team records
 config/wire_calibration.txt   independent manual points
 config/vision.txt             detection thresholds
 config/server.txt             inference server address

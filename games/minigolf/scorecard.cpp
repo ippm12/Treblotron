@@ -1,4 +1,5 @@
 #include "minigolf.hpp"
+#include "game_lib/high_scores.hpp"
 #include "game_lib/components/render_shape.hpp"
 #include "game_lib/components/render_text.hpp"
 #include "game_lib/game_helpers.hpp"
@@ -106,6 +107,27 @@ MiniGolfGame::RoundScore MiniGolfGame::roundScore(size_t player) const
         ++score.completed;
     }
     return score;
+}
+
+void MiniGolfGame::saveRoundScores() const
+{
+    int par = 0;
+    for(int h = 0; h < m_options.holeCount; ++h) par += m_course.holes[h].par;
+    const int last = (m_options.startHole + m_options.holeCount - 1) % HOLES_PER_GAME + 1;
+    auto mode = m_course.name + "   /   Holes " + std::to_string(m_options.startHole + 1) +
+                "-" + std::to_string(last) + "   /   Par " + std::to_string(par);
+    mode += m_options.teams == TeamMode::Individual ? "   /   Individual" :
+            m_options.teams == TeamMode::Scramble ? "   /   Scramble" : "   /   Alternate shot";
+    if(!m_options.ballCollisions) mode += "   /   No collisions";
+
+    HighScores::Board board{HighScores::Metric::GolfStrokes, mode, {}, m_course.id};
+    for(size_t i = 0; i < m_players.size(); ++i)
+    {
+        const auto score = roundScore(i);
+        if(score.completed != m_options.holeCount) return;
+        board.entries.push_back({competitorName(i), score.strokes});
+    }
+    HighScores::record({board});
 }
 
 void MiniGolfGame::scorecardInput(bool pressed)

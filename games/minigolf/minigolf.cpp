@@ -49,6 +49,7 @@ constexpr uint32_t Z_BALL      = CourseLayer::Ball;
 constexpr uint32_t Z_AIM_ARROW = CourseLayer::Aim;
 constexpr uint32_t Z_BANNER    = 200;
 constexpr float MISHIT_SECONDS = 0.85f;
+constexpr float NICE_SHOT_MIN_DISTANCE_PX = 400.0f;
 
 // Visual styling
 const Color CUP_COLOR         = {  10,  10,  10 };
@@ -554,7 +555,7 @@ void MiniGolfGame::spawnBall(size_t player,Vec2 position)
     }
     p.ballBody=createDynamicCircle(*m_world,position.x,position.y,
         BALL_RADIUS_PX,&p.ballUserData,{1.0f,0.3f,0.4f},0.0f);
-    if(m_effects.ready() || m_caddie.ready()) b2Body_EnableHitEvents(p.ballBody,true);
+    if(m_effects.ready()) b2Body_EnableHitEvents(p.ballBody,true);
     p.surface=surfaceResponse(m_course.holes[m_currentHole],position,m_courseTime).kind;
     p.cupEntrySpeed=-1;
     if(!m_options.ballCollisions) {
@@ -662,13 +663,16 @@ void MiniGolfGame::stepCoursePhysics(float deltaTime)
             moveObstacles(dt);
             m_world->step(dt);
             m_courseTime += dt;
-            if(m_effects.ready() || m_caddie.ready()) handleContactHits();
+            if(m_effects.ready()) handleContactHits();
             for(size_t i=0; i<m_players.size(); ++i)
             {
                 auto& p = m_players[i];
                 if(!b2Body_IsValid(p.ballBody)) continue;
                 float x=0, y=0;
                 getBodyPositionPx(*m_world, p.ballBody, x, y);
+                // Measure the path through rebounds before portals can relocate the ball.
+                if(m_puttPending && i == m_currentPlayer)
+                    m_puttDistancePx += std::hypot(x - before[i].x, y - before[i].y);
                 const auto surface = surfaceResponse(m_course.holes[m_currentHole], {x,y}, m_courseTime);
                 if(surface.kind!=p.surface)
                 {
@@ -895,7 +899,7 @@ void MiniGolfGame::processDart(const DartPosition& pos)
     if(m_throwsRemainingInTurn > 0) m_throwsRemainingInTurn--;
     m_phase         = Phase::BallInMotion;
     m_puttPending   = true;
-    m_trickyPutt    = false;
+    m_puttDistancePx = 0.0f;
     m_puttTime      = 0.0f;
     m_settleTimer   = 0.0f;
     m_lastShotHoled = false;
@@ -1144,20 +1148,20 @@ void MiniGolfGame::commentOnPutt(PlayerState& player)
     // Moving obstacles can set a ball rolling even without a dart.
     if(!m_puttPending) return;
     m_puttPending = false;
-    const auto cup = cupPosition();
-    const float start = std::hypot(player.shotStart.x - cup.x, player.shotStart.y - cup.y);
-    const float rim = m_course.holes[m_currentHole].cupRadius + BALL_RADIUS_PX;
     if(player.holedOut[m_currentHole])
     {
-        player.praiseFinish = start >= 6 * rim || m_trickyPutt;
+        player.praiseFinish = m_puttDistancePx >= NICE_SHOT_MIN_DISTANCE_PX &&
+                              player.strokes[m_currentHole] <= m_course.holes[m_currentHole].par;
         return;
     }
     if(!b2Body_IsValid(player.ballBody) || player.strokes[m_currentHole] >= STROKE_CAP) return;
+    const auto cup = cupPosition();
+    const float start = std::hypot(player.shotStart.x - cup.x, player.shotStart.y - cup.y);
+    const float rim = m_course.holes[m_currentHole].cupRadius + BALL_RADIUS_PX;
     float x, y;
     getBodyPositionPx(*m_world, player.ballBody, x, y);
     const float left = std::hypot(x - cup.x, y - cup.y);
     if(left <= 2 * rim && start > left + BALL_RADIUS_PX) m_caddie.play("so-close");
-    else if(start >= 8 * rim && left < start / 3) m_caddie.play("nice-shot");
 }
 
 void MiniGolfGame::announceScore(PlayerState& player)
@@ -1298,6 +1302,7 @@ void MiniGolfGame::endCurrentTurn()
     m_committingScramble = false;
     if(allPlayersFinishedHole())
     {
+        if(m_currentHole + 1 == m_options.holeCount) saveRoundScores();
         m_phase      = Phase::HoleTransition;
         m_phaseTimer = 0.0f;
     }

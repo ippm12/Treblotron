@@ -31,6 +31,7 @@ struct CricketPlayerState
 {
     uint8_t  marks[CRICKET_NUM_TARGETS] = {}; // marks per target (0-3+)
     uint16_t score = 0;
+    int darts = 0;
 };
 
 class CricketGame : public Game

@@ -5,6 +5,7 @@
  */
 
 #include "x01.hpp"
+#include "game_lib/high_scores.hpp"
 #include "dart/dart_defs.hpp"
 #include "frame/render_queue.hpp"
 #include "game_lib/game_manager.hpp"
@@ -179,6 +180,16 @@ void X01Game::finishVisit()
     }
     else if(remaining == 0)
     {
+        const auto& name = getPlayerName(getPlayerByIndex(m_currentPlayerIndex));
+        constexpr const char* rules[] = {"Any", "Double", "Master"};
+        const auto mode = std::to_string(static_cast<int>(m_variant)) + "   /   " +
+                          rules[static_cast<size_t>(m_inRule)] + " in   /   " +
+                          rules[static_cast<size_t>(m_outRule)] + " out";
+        HighScores::record({
+            {HighScores::Metric::LegDarts, mode, {{name, static_cast<int>(darts)}}},
+            {HighScores::Metric::Checkout, mode, {{name, points}}}
+        });
+
         const bool match = m_playerLegs[m_currentPlayerIndex] >= m_legsToWin;
         m_caller.play(match ? "match" : "leg");
         const char* cheer = match ? "match" : "leg";

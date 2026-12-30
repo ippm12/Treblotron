@@ -5,6 +5,7 @@
  */
 
 #include "cricket.hpp"
+#include "game_lib/high_scores.hpp"
 #include "dart/dart_defs.hpp"
 #include "dart/dart_detection.hpp"
 #include "frame/render_queue.hpp"
@@ -115,6 +116,7 @@ Status CricketGame::init(FrameID frameId)
     {
         std::fill(std::begin(p.marks), std::end(p.marks), 0);
         p.score = 0;
+        p.darts = 0;
     }
 
     updateBoardColors();
@@ -299,6 +301,7 @@ void CricketGame::update(float deltaTime)
             continue;
         }
 
+        ++player.darts;
         auto segment = polarToSegment(pos.angle, pos.normalizedRadius);
         if(!segment.has_value())
         {
@@ -439,6 +442,20 @@ void CricketGame::onDartsCollected()
         m_crowd.playEffect("victory", 1.0f, m_commentator.queuedSeconds());
         m_winnerIndex = m_currentPlayerIndex;
         m_gameOverCursor = 0;
+
+        std::string mode = m_scoring == CricketScoring::Standard ? "Standard" :
+                           m_scoring == CricketScoring::CutThroat ? "Cut-throat" : "No score";
+        mode += m_randomNumbers ? "   /   Random" : "   /   15-20 and bull";
+        mode += m_teamsMode ? "   /   Teams" : "   /   Individual";
+        const auto& name = m_teamsMode ? m_turnTracker.teamName(m_winnerIndex)
+                                       : getPlayerName(getPlayerByIndex(m_winnerIndex));
+        const auto& winner = m_players[m_winnerIndex];
+        std::vector<HighScores::Board> results{
+            {HighScores::Metric::CricketDarts, mode, {{name, winner.darts}}}
+        };
+        if(m_scoring == CricketScoring::Standard)
+            results.push_back({HighScores::Metric::CricketPoints, mode, {{name, winner.score}}});
+        HighScores::record(results);
         return;
     }
 
@@ -758,6 +775,7 @@ void CricketGame::onMissedThrow()
     // the player rotation once darts are off the board.
     if(m_gameOver || m_waitingForCollect || m_throwsRemaining == 0) return;
 
+    ++m_players[m_currentPlayerIndex].darts;
     m_throwsRemaining--;
     m_statusText = "Waiting for Throw";
     if(m_throwsRemaining == 0) m_waitingForCollect = true;

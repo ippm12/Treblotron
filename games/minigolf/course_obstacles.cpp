@@ -117,11 +117,6 @@ void MiniGolfGame::handleContactHits()
             if(wall-m_wallBodies.begin()<4) sound="rail";
             else sound=b2Body_GetType(other)==b2_kinematicBody ? "moving-wall":"wall";
         }
-        if(m_puttPending) {
-            const auto active=m_players[m_currentPlayer].ballBody;
-            if(B2_ID_EQUALS(a,active) || B2_ID_EQUALS(b,active)) m_trickyPutt=true;
-        }
-        if(!m_effects.ready()) continue;
         // Adjacent wall pieces can report the same strike across a seam.
         auto& next=m_nextImpact[sound];
         if(m_courseTime<next) continue;
@@ -225,7 +220,6 @@ void MiniGolfGame::updateObstacles(float dt)
                 if(directedSpeed>0) { vx*=target/directedSpeed; vy*=target/directedSpeed; }
                 setBodyVelocityPx(*m_world,p.ballBody,vx,vy);
                 p.bumperCooldown=0.16f;
-                if(i==m_currentPlayer && m_puttPending) m_trickyPutt=true;
                 m_effects.playEffect("bumper");
                 m_bumperAnimation[bi]=0.35f;
             }
@@ -276,7 +270,6 @@ void MiniGolfGame::updateObstacles(float dt)
             b2Body_SetTransform(p.ballBody,m_world->pixelsToMeters(dest.x,dest.y),b2Rot_identity);
             setBodyVelocityPx(*m_world,p.ballBody,outgoing.x,outgoing.y);
             p.portalCooldown=0.25f;
-            if(i==m_currentPlayer && m_puttPending) m_trickyPutt=true;
             m_effects.playEffect("portal");
             p.surface=surfaceResponse(h,dest,m_courseTime).kind;
             p.blockedPortalPair=exit.pair;

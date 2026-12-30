@@ -128,6 +128,7 @@ Status MainMenu::init(FrameID frameId)
     // has at least the detection settings to offer.
     if(visionHasDetector()) m_cards.push_back({CardType::Vision, 0});
     m_cards.push_back({CardType::Calibration, 0});
+    m_cards.push_back({CardType::HighScores, 0});
 #ifndef TREBLOTRON_USE_SIM
     m_cards.push_back({CardType::TrainingCapture, 0});
 #endif
@@ -195,6 +196,7 @@ void MainMenu::render()
 {
     switch(m_state)
     {
+        case MenuState::HighScores:     renderHighScores();     break;
         case MenuState::CardGrid:       renderCardGrid();       break;
         case MenuState::GameSettings:   renderGameSettings();   break;
         case MenuState::PlayerSettings: renderPlayerSettings(); break;
@@ -253,6 +255,7 @@ void MainMenu::onKeyDown(uint32_t keycode)
     }
     switch(m_state)
     {
+        case MenuState::HighScores:     handleHighScoresKey(keycode);     break;
         case MenuState::CardGrid:       handleCardGridKey(keycode);       break;
         case MenuState::GameSettings:   handleGameSettingsKey(keycode);   break;
         case MenuState::PlayerSettings: handlePlayerSettingsKey(keycode); break;
@@ -424,6 +427,12 @@ void MainMenu::openCard()
         m_renamingTeam = false;
         m_showEmptyTeamWarning = false;
         m_showDuplicateNameWarning = false;
+    }
+    else if(card.type == CardType::HighScores)
+    {
+        m_boardIndex = m_boardPage = 0;
+        m_scoresReadable = HighScores::load(m_boards);
+        m_state = MenuState::HighScores;
     }
     else if(card.type == CardType::Vision)
     {
@@ -609,6 +618,11 @@ void MainMenu::renderCardGrid()
                 cardTitle = "Player Settings";
                 uint8_t count = getPlayerCount();
                 cardDesc = std::to_string(count) + " player" + (count != 1 ? "s" : "");
+            }
+            else if(card.type == CardType::HighScores)
+            {
+                cardTitle = "High Scores";
+                cardDesc = HighScores::lastSaveFailed() ? "Last score save failed" : "Player and team records";
             }
             else if(card.type == CardType::Vision)
             {

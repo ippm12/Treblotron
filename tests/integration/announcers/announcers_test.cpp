@@ -299,15 +299,17 @@ static void testCaddie()
     game.updateBallMotion(.1f);
     expectClips(caddie, {});
     p.shotStart = {cup.x - 10 * rim, cup.y};
+    game.m_puttDistancePx = 500;
     b2Body_SetTransform(p.ballBody, game.m_world->pixelsToMeters(cup.x - 3 * rim, cup.y), b2Rot_identity);
     game.onBallSettled();
-    expectClips(caddie, {"nice-shot"});
+    expectClips(caddie, {});
     game.processDart({0, .2f});
+    assert(game.m_puttDistancePx == 0);
     b2Body_SetTransform(p.ballBody, game.m_world->pixelsToMeters(cup.x - rim, cup.y), b2Rot_identity);
     game.onBallSettled();
     expectClips(caddie, {"so-close"});
     game.processDart({0, .2f});
-    p.shotStart = {cup.x - 8 * rim, cup.y};
+    game.m_puttDistancePx = 400;
     game.holeOutPlayer(0);
     game.onBallSettled();
     expectClips(caddie, {"nice-shot","par"});
@@ -371,14 +373,46 @@ static void testHoleScores()
     game.onDartsCollected();
     expectClips(caller,{});
 
-    // A bank earns praise even on a short putt with effects disabled.
-    start(3,3);
+    // A short bank still gets just the score, even when it beats par.
+    start(3,1);
     game.spawnBall(0,{22,400});
     game.processDart({180,.45f});
     game.stepCoursePhysics(.08f);
-    assert(game.m_trickyPutt);
+    assert(game.m_puttDistancePx > 6 && game.m_puttDistancePx < 400);
     finish();
-    expectClips(caller,{"nice-shot","bogey"});
+    expectClips(caller,{"birdie"});
+
+    start(3,2);
+    game.processDart({0,.1f});
+    game.m_puttDistancePx = 399;
+    finish();
+    expectClips(caller,{"par"});
+
+    // A 500 px teleport adds no distance to a tap-in.
+    start(3,2);
+    hole.portals = {{{200,400}},{{700,400}}};
+    hole.cupPos = {760,400};
+    game.processDart({0,.3f});
+    setBodyVelocityPx(*game.m_world,player.ballBody,160,0);
+    for(int i=0; i<15 && !player.holedOut[0]; ++i) game.stepCoursePhysics(.1f);
+    assert(player.holedOut[0] && game.m_puttDistancePx < 60);
+    game.onBallSettled();
+    expectClips(caller,{"par"});
+
+    // Roll into the cup with effects disabled. The hole's own par decides praise.
+    auto longPutt = [&](int par) {
+        start(par,3);
+        hole.cupPos = {650,400};
+        game.processDart({0,.5f});
+        setBodyVelocityPx(*game.m_world,player.ballBody,410,0);
+        for(int i=0; i<30 && !player.holedOut[0]; ++i) game.stepCoursePhysics(.1f);
+        assert(player.holedOut[0] && game.m_puttDistancePx >= 400);
+        game.onBallSettled();
+    };
+    longPutt(3);
+    expectClips(caller,{"bogey"});
+    longPutt(5);
+    expectClips(caller,{"nice-shot","birdie"});
     game.shutdown();
 
     options.teams = TeamMode::Scramble;
@@ -388,7 +422,7 @@ static void testHoleScores()
     assert(voice.ready() && SDL_PauseAudioDevice(voice.m_device));
     scramble.beginNextTurn();
     scramble.processDart({0,.3f});
-    scramble.m_players[0].shotStart = {0,0};
+    scramble.m_puttDistancePx = 500;
     scramble.holeOutPlayer(0);
     scramble.onBallSettled();
     scramble.onDartsCollected();

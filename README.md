@@ -100,6 +100,25 @@ For two pairs, the order is **A1 → B1 → A2 → B2**. A pickup before any
 dart or marked miss leaves the current player up. If all three darts
 bounce out, mark the misses before signaling collection.
 
+### High scores
+
+Open **High Scores** beside **Board Alignment** on the main menu. Use left
+and right to change leaderboards, up and down to change pages, and Esc or
+controller B to return. The game saves one best result per player or team
+name for each set of rules. Use the same name next time to improve it.
+Tied scores share a rank.
+
+| Game | Records |
+|---|---|
+| X01 | Fewest darts in a winning leg and highest checkout, by starting score and in/out rules |
+| Cricket | Fewest darts to win, plus the winner's points in Standard mode |
+| Dartfleet | Fewest darts to win, by volley and fleet sizes |
+| Mini Golf | Lowest stroke total for each player or team over a completed round, by course, holes and playing mode |
+
+Records save automatically in `config/high_scores.json` alongside board
+alignment. See [where your data lives](docs/SETUP.md#where-your-data-lives)
+to back them up or move them to another machine.
+
 ### Announcers and sound effects
 
 Open **Audio Settings** on the main menu to adjust **Announcers**, **Sound
@@ -130,8 +149,10 @@ ricochet on a previously hit cell. The **Radio Operator** calls the results.
 Sinking a ship and destroying the fleet have separate sounds.
 
 Mini Golf's **Kiwi Caddie** calls honors and announces each finished hole's
-score relative to par. A long putt, bank shot, bumper or portal finish earns
-“Nice shot!” before the score. A one-stroke finish always gets “Hole in one!”
+score relative to par. “Nice shot!” precedes the score only when the ball
+travels at least 400 course pixels on the final stroke and drops in for par
+or better. Rebounds count toward that distance. Portal jumps don't.
+A one-stroke finish always gets “Hole in one!”
 All bundled holes are par 3.
 
 Mini Golf has a separate **Sound effects** setting, on by default. The putter

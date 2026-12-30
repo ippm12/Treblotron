@@ -9,6 +9,7 @@
 #define MAIN_MENU_HPP
 
 #include "game_lib/game.hpp"
+#include "game_lib/high_scores.hpp"
 #include "game_lib/input_hints.hpp"
 #include "game_lib/virtual_keyboard.hpp"
 #include <functional>
@@ -19,6 +20,7 @@ enum class MenuState
 {
     CardGrid,
     GameSettings,
+    HighScores,
     PlayerSettings
 };
 
@@ -27,6 +29,7 @@ enum class CardType
     PlayerSettings,
     Vision,
     Calibration,
+    HighScores,
     VisionDebug,
     TrainingCapture,
     Game,
@@ -68,6 +71,14 @@ class MainMenu : public Game
         int m_cursorRow;
         int m_scrollOffset;
         int m_totalCols;
+
+        // High scores are reloaded when the card opens.
+        std::vector<HighScores::Board> m_boards;
+        size_t m_boardIndex = 0;
+        size_t m_boardPage = 0;
+        bool m_scoresReadable = true;
+        void handleHighScoresKey(uint32_t keycode);
+        void renderHighScores();
 
         // Game settings sub-screen
         bool                m_audioSettings = false;

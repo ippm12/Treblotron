@@ -212,6 +212,7 @@ class MiniGolfGame : public Game
         };
         bool scorePosted(size_t player, size_t hole) const;
         RoundScore roundScore(size_t player) const;
+        void saveRoundScores() const;
         void renderScorecard();
         void scorecardInput(bool pressed);
         bool handleScorecardClick(float x, float y);
@@ -233,7 +234,7 @@ class MiniGolfGame : public Game
         std::unordered_map<std::string, double> m_nextImpact;
         std::unordered_map<std::string, bool> m_cupVariant;
         bool         m_puttPending = false;
-        bool         m_trickyPutt = false;
+        float        m_puttDistancePx = 0.0f;
         float        m_puttTime = 0.0f;
 
         FontID       m_fontId      = INVALID_FONT_ID;

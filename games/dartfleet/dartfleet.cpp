@@ -5,6 +5,7 @@
  */
 
 #include "dartfleet.hpp"
+#include "game_lib/high_scores.hpp"
 #include "dart/dart_board_geometry.hpp"
 #include "frame/render_queue.hpp"
 #include "game_lib/game_manager.hpp"
@@ -156,6 +157,7 @@ Status DartfleetGame::init(FrameID frameId)
     {
         m_teams[t].cellSize = CELL_SIZES[static_cast<size_t>(m_teamFleetSize[t])];
         m_teams[t].misses.clear();
+        m_teams[t].darts = 0;
         buildShipsForTeam(t);
     }
 
@@ -908,6 +910,7 @@ void DartfleetGame::processDart(const DartPosition& pos)
     }
 
     // Consume one dart from the active volley.
+    ++m_teams[m_attackingTeam].darts;
     if(m_throwsRemainingInVolley > 0) m_throwsRemainingInVolley--;
 
     // Sinking the defender's last ship ends the game immediately, even if
@@ -917,6 +920,14 @@ void DartfleetGame::processDart(const DartPosition& pos)
     {
         playShot(Shot::Victory);
         m_winnerTeamIdx     = m_attackingTeam;
+        constexpr const char* sizes[] = {"Small", "Default", "Large"};
+        constexpr const char* volleys[] = {"Salvo", "3 darts", "2 darts", "1 dart"};
+        std::string mode = m_teamsMode ? "Teams" : "Individual";
+        mode += std::string("   /   ") + volleys[static_cast<size_t>(m_volleySize)];
+        mode += std::string("   /   ") + sizes[static_cast<size_t>(m_teamFleetSize[m_attackingTeam])] +
+                " vs " + sizes[static_cast<size_t>(m_teamFleetSize[defender])];
+        HighScores::record({{HighScores::Metric::FleetDarts, mode,
+                             {{teamName(m_winnerTeamIdx), m_teams[m_winnerTeamIdx].darts}}}});
         m_gameOverCursor    = 0;
         m_phase             = DartfleetPhase::GameOver;
         m_waitingForCollect = false;
@@ -955,6 +966,7 @@ void DartfleetGame::onMissedThrow()
     if(m_throwsRemainingInVolley == 0)        return;
 
     playShot(Shot::Miss);
+    ++m_teams[m_attackingTeam].darts;
     m_throwsRemainingInVolley--;
     if(m_throwsRemainingInVolley == 0)
     {

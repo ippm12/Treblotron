@@ -94,6 +94,7 @@ struct DartfleetMiss
 struct DartfleetTeamState
 {
     std::vector<DartfleetShip> ships;        // 3 ships: size 4, 3, 2
+    int darts = 0;
     std::vector<DartfleetMiss> misses;       // permanent miss marks
     float                      cellSize = 0; // px per cell side
 };
