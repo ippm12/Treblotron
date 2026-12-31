@@ -166,6 +166,19 @@ int main() {
     assert(!needsDarts(13599) && needsDarts(13600));
     assert(observe(13600, Hand::Absent, false) == Action::FinishedRemoving);
     assert(needsDarts(13700));
+    for(unsigned count : {1u,2u})
+    {
+        for(unsigned i=0;i<count;++i) collection.confirmDart();
+        assert(needsDarts(13800));
+        collection.collectionOnly=true;
+        assert(!needsDarts(13800) && collection.throwsUsed==count);
+        assert(observe(13900,Hand::Observed,false)==Action::SuppressDarts);
+        assert(observe(13910,Hand::Absent,false)==Action::StartedRemoving);
+        assert(!needsDarts(14909) && needsDarts(14910));
+        assert(observe(14910,Hand::Absent,true)==Action::SuppressDarts);
+        assert(observe(15110,Hand::Absent,false)==Action::FinishedRemoving);
+        assert(!collection.collectionOnly && collection.throwsUsed==0 && needsDarts(15200));
+    }
     for(int i=0;i<4;++i) collection.recordMiss();
     assert(collection.boardClear && collection.throwsUsed == 3 && collection.full());
     std::cout << "PASS detect/collection: hand crop, three-dart cap, debounce, remaining darts, quiet delay\n";

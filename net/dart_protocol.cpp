@@ -226,6 +226,7 @@ bool dartSendFrames(NetSocket& sock, const DartFrames& msg)
     w.u8(msg.previewCamera ? 1 + *msg.previewCamera : 0);
     w.u32(static_cast<uint32_t>(msg.jpegs.size()));
     for(const std::vector<uint8_t>& j : msg.jpegs) w.bytes(j);
+    if(msg.collectAfter) w.u32(*msg.collectAfter);
     return sendFramed(sock, DartMsg::Frames, w);
 }
 
@@ -441,6 +442,7 @@ bool dartParseFrames(const std::vector<uint8_t>& payload, DartFrames& out)
         out.jpegs.push_back(r.bytes());
         if(!r.ok) return false;
     }
+    out.collectAfter = r.pos < r.n ? std::optional<uint32_t>(r.u32()) : std::nullopt;
     return r.ok;
 }
 

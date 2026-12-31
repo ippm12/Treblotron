@@ -467,6 +467,11 @@ void DartDetector::recordMiss()
     m_impl->lastCandidateStreak = 0;
 }
 
+void DartDetector::setCollectionOnly(bool enabled)
+{
+    m_impl->collection.collectionOnly = enabled;
+}
+
 bool DartDetector::observePickup(const std::array<cv::Mat, EXPECTED_CAMERA_COUNT>& rawFrames)
 {
     auto hand = m_impl->runPalmStage(rawFrames);

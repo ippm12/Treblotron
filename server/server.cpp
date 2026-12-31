@@ -669,6 +669,7 @@ namespace
         DartDetectorResult result;
         std::chrono::steady_clock::time_point nextPreview{};
         uint64_t cycles = 0;
+        uint32_t lastPickup = 0;
 
         // Session-scoped rather than written back into f_config: a client's
         // preferences belong to that client. Leaving them behind would have the
@@ -702,6 +703,7 @@ namespace
                 // Applied here rather than on the reader thread so it can never
                 // land in the middle of a run().
                 f_detector.reset();
+                lastPickup = 0;
             }
 
             if(st.settingsPending.exchange(false, std::memory_order_acq_rel))
@@ -725,8 +727,13 @@ namespace
 
             for(unsigned n=st.pendingMisses.exchange(0); n>0; --n)
                 f_detector.recordMiss();
+            f_detector.setCollectionOnly(msg.collectAfter == lastPickup);
             const bool detected = f_detector.run(frames, result);
-            if(detected && result.collected) st.pendingMisses.store(0);
+            if(detected && result.collected)
+            {
+                lastPickup = msg.sequence;
+                st.pendingMisses.store(0);
+            }
             if(detected)
             {
                 reply.status     = result.status;

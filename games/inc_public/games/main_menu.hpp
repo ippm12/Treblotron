@@ -72,7 +72,7 @@ class MainMenu : public Game
         int m_cursorCol;
         int m_cursorRow;
         static constexpr int COLUMNS = 4; // Settings and records
-        static constexpr int GAME_COLUMNS = 5;
+        static constexpr int GAME_COLUMNS = 6;
         int m_gameCount = 0;
         ImageID m_logo = INVALID_IMAGE_ID;
 

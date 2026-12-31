@@ -5,7 +5,7 @@
 
 namespace HighScores
 {
-enum class Metric { LegDarts, Checkout, CricketDarts, CricketPoints, FleetDarts, GolfStrokes, GolfHole, CurlingEnd };
+enum class Metric { LegDarts, Checkout, CricketDarts, CricketPoints, FleetDarts, GolfStrokes, GolfHole, CurlingEnd, TerritoryPoints };
 
 struct Entry
 {
@@ -26,6 +26,7 @@ struct Board
 
 const char* title(Metric metric);
 const char* unit(Metric metric);
+std::string formatValue(Metric metric, int value);
 bool load(std::vector<Board>& boards);
 bool record(const std::vector<Board>& results);
 bool lastSaveFailed();

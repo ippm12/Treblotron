@@ -49,6 +49,7 @@ stay with the intermediate assets under `build/figassets/` by default.
 | Cricket | [Marks and points](ui/cricket.png) | [Chalk animation](ui/cricket.mp4) · [Cut-throat scoring](ui/cricket-cut.png) · [Game setup](ui/cricket-setup.png) |
 | Dartfleet | [Battle radar](ui/dartfleet.png) | [Splash, hit and sinking animation](ui/dartfleet.mp4) · [Fleet placement](ui/placement.png) · [Final radar](ui/fleet-victory.png) |
 | Curling | [Standard opening and aiming rings](ui/curling-opening.png) | [Straight shot preview](ui/curling.png) · [Delivery animation](ui/curling.mp4) · [Sweeping](ui/curling-sweep.png) · [Final score](ui/curling-finish.png) · [Game setup](ui/curling-setup.png) |
+| Territory Wars | [Live map and bonus controls](ui/territory.png) | [Opening map](ui/territory-opening.png) · [Gameplay video](ui/territory.mp4) · [Explosion](ui/territory-blast.png) · [Results](ui/territory-finish.png) · [Setup](ui/territory-setup.png) |
 | Mini Golf | [Treble Beach](ui/minigolf.png) | [Live records](ui/scorecard.png) · [Final scorecard](ui/scorecard-final.png) |
 
 The [player list](ui/players.png), [audio controls](ui/settings.png),
@@ -62,6 +63,12 @@ The high scores example comes from
 `python tests/run.py integration/high_scores` in the adjacent `high_scores/`
 directory. Both use isolated test data.
 
+Territory Wars shows [area changes and bull captures](ui/territory-bull.png),
+[random bonus regions](ui/territory-random.png), [match statistics](ui/territory-stats.png)
+and the [full replay](ui/territory-replay.png).
+
+Compare Curling's [third delivery](ui/curling-protected.png) with the
+[first legal takeout](ui/curling-takeouts.png).
 The Curling clip shows a draw around the standard centre guard with in-game
 audio, followed by the silent replay. See the [hammer contest](ui/curling-contest.png),
 [shot trail](ui/curling-result.png) and [replay measurements](ui/curling-replay.png).

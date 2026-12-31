@@ -289,7 +289,19 @@ static void protection()
         game.update(.1f);
     }
     game.shutdown();
-    std::cout << "PASS three protected shots, rollback, replay and legal fourth takeout\n";
+    // R17(e) applies even when the only stone in play was delivered on shot one.
+    Match empty(Mode::Singles,2,4,Layout::Empty,{false,false,false});
+    assert(empty.init(INVALID_FRAME_ID)==STATUS_OK);
+    bull(empty);
+    assert(empty.ice.stones.size()==1 && empty.ice.stones[0].live);
+    const auto previous=empty.ice.stones[0].p;
+    empty.onDartPositionCalculated(-90,1);
+    empty.onDartPositionCalculated(0,0);
+    for(int j=0;j<100;++j) empty.update(.1f);
+    assert(empty.last.foul && empty.ice.stones.size()==1 && empty.ice.stones[0].live);
+    assert((empty.ice.stones[0].p-previous).length()==0);
+    empty.shutdown();
+    std::cout << "PASS three protected shots, positioned and delivered stones, rollback, replay and legal fourth takeout\n";
 }
 
 static void openings(const GameDescriptor& desc)

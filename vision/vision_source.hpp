@@ -92,6 +92,7 @@ class VisionSource
         /** Clear all tracked darts and reset the board state. */
         virtual void resetDarts() = 0;
         virtual void recordMiss() {}
+        virtual void setCollectionOnly(bool) {}
 
         /**
          * Copy the latest inference heatmap (row-major, values in [0, 1]) out
@@ -214,6 +215,7 @@ public:
     }
 
     void recordMiss() final { ++m_pendingMisses; }
+    void setCollectionOnly(bool enabled) final { m_detections.setCollectionOnly(enabled); }
 
     void tick(float) final
     {

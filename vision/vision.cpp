@@ -169,6 +169,11 @@ void recordVisionMiss()
     if(f_visionSource) f_visionSource->recordMiss();
 }
 
+void setVisionCollectionOnly(bool enabled)
+{
+    if(f_visionSource) f_visionSource->setCollectionOnly(enabled);
+}
+
 bool markMissedVisionDart(const DartPreview& preview)
 {
     return f_visionSource && f_visionSource->markMissed(preview);

@@ -125,7 +125,7 @@ Status MainMenu::init(FrameID frameId)
             if(auto* tex = getImageTexture(frameId, cover))
             {
                 SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
-                // Software rendering otherwise resamples all five covers with
+                // Software rendering otherwise resamples all covers with
                 // bilinear filtering on every menu frame.
                 if(SDL_strcmp(SDL_GetRendererName(getFrameRenderer(frameId)), "software") == 0)
                     SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);

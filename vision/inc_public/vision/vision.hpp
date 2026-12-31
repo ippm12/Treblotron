@@ -67,6 +67,9 @@ void resetVisionDarts();
 /** A bounce-out consumes a throw without a new physical dart on the board. */
 void recordVisionMiss();
 
+/** Stop looking for new throws while still checking hands and board clearance. */
+void setVisionCollectionOnly(bool enabled);
+
 /**
  * Copy the latest dart-detection heatmap out of the active vision source.
  * Returns false when the source doesn't produce a heatmap (e.g. the sim) or

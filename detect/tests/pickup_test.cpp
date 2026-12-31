@@ -115,18 +115,22 @@ int main()
         assert(calls.encoder==before.encoder && calls.decoder==before.decoder && calls.locator==before.locator);
         assert(result.newDarts.empty() && !result.collected);
     };
-    for(int pattern=0;pattern<8;++pattern) {
+    // Include one-dart visits, a two-dart delivery and an early manual miss.
+    for(int pattern=0;pattern<11;++pattern) {
         detector.reset();
         event=false;
         views=2;
         for(int i=0;i<3;++i) tick();
         assert(result.status=="Empty reference saved");
         event=true;
-        for(int i=0;i<3;++i) {
-            if(pattern & (1<<i)) detector.recordMiss();
+        const int throws=pattern<8 ? 3 : pattern==10 ? 2 : 1;
+        const int misses=pattern==10 ? 0 : pattern;
+        for(int i=0;i<throws;++i) {
+            if(misses & (1<<i)) detector.recordMiss();
             else { tick(); assert(result.newDarts.size()==1); }
         }
-        // A persistent fourth event must never reach the dart models.
+        if(throws<3) detector.setCollectionOnly(true);
+        // A persistent extra event must never reach the dart models.
         for(int i=0;i<10;++i) handOnly();
         hand=true;
         for(int i=0;i<4;++i) handOnly();
@@ -191,6 +195,6 @@ int main()
     assert(!result.collected && result.newDarts.size()==1);
     detector.shutdown();
     shutdownWireCalibration();
-    std::cout << "PASS pickup: all 8 hit/miss orders, hand-only wait, reach and quiet delay, "
+    std::cout << "PASS pickup: short visits, all 8 hit/miss orders, hand-only wait, reach and quiet delay, "
                  "locator clearance, leftovers block handoff, next throw accepted\n";
 }

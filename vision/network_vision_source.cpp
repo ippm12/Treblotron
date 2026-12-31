@@ -276,6 +276,7 @@ bool NetworkVisionSource::runSession()
     bool creditHeld = false;
     // v5 peers predating explicit collections only sent the latched board level.
     bool previousBoardClear = true;
+    uint32_t lastPickup = 0;
     uint32_t firstAfterReset = m_frameSequence + 1;
     auto lastHeard  = std::chrono::steady_clock::now();
 
@@ -295,6 +296,7 @@ bool NetworkVisionSource::runSession()
 
         DartFrames frames;
         frames.sequence    = ++m_frameSequence;
+        if(m_detections.collectionOnly()) frames.collectAfter = lastPickup;
         if(previewEnabled()) frames.previewCamera = previewCamera();
         frames.captureTime = static_cast<uint64_t>(
             std::chrono::duration_cast<std::chrono::microseconds>(
@@ -327,6 +329,7 @@ bool NetworkVisionSource::runSession()
         if(m_detections.consumeReset())
         {
             previousBoardClear = true;
+            lastPickup = 0;
             firstAfterReset = m_frameSequence + 1;
             if(!dartSendSimple(sock, DartMsg::Reset))
             {
@@ -439,7 +442,11 @@ bool NetworkVisionSource::runSession()
 
                 recordPreviewUpdate(true, false);
                 const bool collected = msg.collected.value_or(msg.boardClear && !previousBoardClear);
-                if(collected) m_pendingMisses.store(0);
+                if(collected)
+                {
+                    lastPickup = msg.sequence;
+                    m_pendingMisses.store(0);
+                }
                 m_detections.publish(msg.darts, collected);
                 previousBoardClear = msg.boardClear;
                 {

@@ -217,6 +217,7 @@ void LocalVisionSource::inferenceLoop()
         const bool wantPreview = previewEnabled();
         for(unsigned n=m_pendingMisses.exchange(0); n>0; --n)
             m_detector.recordMiss();
+        m_detector.setCollectionOnly(m_detections.collectionOnly());
         const bool ran = m_detector.run(rawMats, result);
         if(revision!=calibrationGeneration()) continue;
         if(!ran)

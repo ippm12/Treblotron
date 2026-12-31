@@ -40,7 +40,7 @@ to be good enough to get the right treble. The games are the point.
 
 ## The games
 
-[Open the home screen](docs/images/ui/home.png) to see all five games together.
+[Open the home screen](docs/images/ui/home.png) to see all six games together.
 Mint marks the active player or selection. When the turn bar turns amber,
 collect your darts. [View the interface gallery](docs/images/README.md#game-screens)
 for the scorecard, audio controls and more.
@@ -77,6 +77,50 @@ plus points-per-round for each player.
 </td>
 </tr>
 </table>
+
+### Territory Wars
+
+[Watch a match and its replay](docs/images/ui/territory.mp4) or
+[preview the opening map](docs/images/ui/territory-setup.png).
+
+<img src="docs/images/ui/territory.png" alt="Blue and gold flags divide the dartboard. Morgan controls the bull and two other stars for 20 extra points." width="100%">
+
+Each side starts with a flag on the triple ring. A dart plants a flag
+and claims every spot closer to it than to any other flag. Land within
+the circle around a flag and the dart [explodes](docs/images/ui/territory-blast.png).
+It clears all flags in range, including your own if friendly fire is on.
+The exploding dart leaves no flag behind. A miss outside the double uses
+one dart and leaves the map alone. Lost every flag? Plant one to get back in.
+
+The whole board is worth 100 points. Holding 42.5% earns 42.50 points.
+New territory flashes and each side's area gain or loss appears under its
+name. The **Now** column includes bonuses. **Total** shows banked points.
+
+**Bonus regions** defaults to Off. Turn on the [bull](docs/images/ui/territory-bull.png)
+for 10 extra points, or add stars worth 5 each. Two sides start with
+two stars each. Three to six sides start with one each. Choose a fixed
+layout or [random positions](docs/images/ui/territory-random.png) drawn
+once per match. The closest flag controls each marker. Ties between sides
+leave it neutral. Markers survive explosions and pulse when control changes.
+
+Play with two to six players individually or on teams. Each side takes
+one turn per round, rotating through its teammates. The starting side
+rotates each round. **Balanced** gives each side the same number of
+opening and closing turns. Two or three sides play six rounds. Four,
+five or six sides play one round per side. You can also choose a fixed
+length. The defaults are three darts per turn, one starting flag per
+side and a 20 mm blast radius. The map persists between rounds.
+Bank the live points after everyone has thrown, or select
+**Final map only**. The [results](docs/images/ui/territory-finish.png)
+show the final map and each round's points. Tied leaders share the win.
+
+At the results screen, press **S / controller X** for [match statistics](docs/images/ui/territory-stats.png).
+Peak territory includes the opening map. The largest gain counts area
+added by a side's own throw. Bonus points include only rounds that scored.
+Press **R / controller Y** for the [full replay](docs/images/ui/territory-replay.png),
+including early pickups and misses. Press **Space / A** to pause or resume.
+Left and right change playback speed between 1×, 2× and 4×. Faster
+playback mutes the effects. **Esc / B** returns to the results.
 
 ### Curling
 
@@ -132,10 +176,12 @@ can score and do not use up deliveries. **Empty ice** starts with no
 stones and is the default for Practice. On the other practice layouts,
 try to beat the gold target stone.
 
-**Protected stones** is on by default in matches. On the first three
+**Protected stones** is on by default in matches. An [amber banner and rings](docs/images/ui/curling-protected.png)
+mark the protected stones. On the first three
 deliveries of each end, you can move stones already in play. Removing
 any of them, even one of your own, restores the previous positions and
-forfeits that delivery. Takeouts are legal from delivery four onward.
+forfeits that delivery. The banner switches to [Takeouts allowed](docs/images/ui/curling-takeouts.png)
+on delivery four, following [World Curling's mixed doubles rule R17(e)](https://worldcurling.org/wp-content/uploads/2026/10/Rules-of-Curling-2026.pdf#page=25).
 Switch protection off for unrestricted play. Practice always allows takeouts.
 
 **Ice speed** defaults to Normal. Slow ice gives more curl and softer hits.
@@ -187,7 +233,7 @@ Circles mark birdies and squares mark bogeys. Double outlines mean two or
 more strokes under or over par. Par has no outline. An asterisk marks an
 unfinished score, which stays out of the totals until the hole is complete.
 
-Dartfleet, Curling, Cricket and Mini Golf have team modes, so an evening with six people
+Dartfleet, Curling, Cricket, Territory Wars and Mini Golf have team modes, so an evening with six people
 does not turn into six separate scores. X01 is per player.
 
 In Cricket, set each player's team with left or right in Player Settings,
@@ -211,6 +257,7 @@ Tied scores share a rank.
 | Cricket | Fewest darts to win, plus the winner's points in Standard mode |
 | Dartfleet | Fewest darts to win, by volley and fleet sizes |
 | Curling | Most points in one end, by mode, stones per side, starting layout, protection and ice speed |
+| Territory Wars | Best match points for each combination of side count, mode, rounds, darts, starting flags, blast radius, friendly fire, bonuses and scoring |
 | Mini Golf | Lowest completed round by course, holes and rules, with individual hole records on the scorecard |
 
 Records save automatically in `config/high_scores.json` alongside board
@@ -240,6 +287,10 @@ visit in Double Out.
 everyone has closed a number, and different scoring sounds for Standard and
 Cut-throat. The **Pub Commentator** calls special darts and the crowd
 celebrates a win after pickup.
+
+**Territory Wars** has a **Field Commander** who calls out captures,
+blasts and comebacks. Flag placement, explosions, bonuses and round scoring
+have separate effects.
 
 **Curling** has a **Canadian Commentator** for draws, takeouts, sweeping,
 steals, blank ends and extra ends. The stone's glide fades as it slows.
@@ -276,7 +327,7 @@ Shared interface cues live in `assets/audio/interface/`.
 ### Bounce-outs and complete misses
 
 Press **M**, controller **X** (west), or click **mark miss** once for a throw
-that left no dart on the board. X01 and Cricket award nothing, Dartfleet
+that left no dart on the board. X01, Cricket and Territory Wars award nothing, Dartfleet
 uses one shot, Curling forfeits the current stone, and Mini Golf counts a
 stroke without moving the ball.
 In Mini Golf, **?** and **!** marks spray from the ball on a manual miss
@@ -471,8 +522,12 @@ of the same three-dart board.
   and hold time. On confirmation, Treblotron saves the masks and tip and
   reuses the features it just computed. No extra encoder pass is needed.
 - **Wait for pickup.** The last column illustrates a model comparison on
-  the recorded repeat. In live play, three throws including manual misses
-  switch the loop to hand tracking alone. A manual miss uses no mask slot.
+  the recorded repeat. In live play, the game switches to hand tracking
+  as soon as it expects pickup, even on a short turn. In Curling that
+  starts with the second dart, while the stone is still moving. Three
+  throws including manual misses also trigger this mode. A manual miss
+  uses no mask slot. For remote inference, update both the app and server
+  to enable hand-only tracking on short turns.
 - **Collect the darts.** After the hand leaves, the tracker waits for the
   configured quiet period. The segmenter and locator then check all three
   cameras against the last clear board. A positive locator result triggers

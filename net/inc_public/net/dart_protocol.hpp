@@ -185,6 +185,10 @@ struct DartFrames
 
     /** Per camera, a JPEG. Empty means that camera had no frame this cycle. */
     std::vector<std::vector<uint8_t>> jpegs;
+
+    // Optional v5 tail. Name the previous pickup so a frame in flight at
+    // handoff cannot disable scoring for the incoming player.
+    std::optional<uint32_t> collectAfter;
 };
 
 

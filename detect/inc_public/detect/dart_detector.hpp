@@ -138,6 +138,9 @@ class DartDetector
         /** Inference thread only. Use a throw without changing the board reference. */
         void recordMiss();
 
+        /** Inference thread only. Keep pickup and clearance checks active after a short visit. */
+        void setCollectionOnly(bool enabled);
+
         // Training mode only. Observe pickup on fresh raw frames without
         // segmentation, a board transform or a dart heatmap.
         bool observePickup(const std::array<cv::Mat, EXPECTED_CAMERA_COUNT>& rawFrames);

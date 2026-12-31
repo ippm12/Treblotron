@@ -381,6 +381,7 @@ void Match::renderIce(const Ice& surface)
         }
         if(surface.sweeping) brush(*art,surface.stones.back(),clock);
     }
+    const bool protectedIce = !replaying && phase!=Phase::Finished && !endComplete && protectedShot();
     for(const auto& stone : surface.stones)
     {
         if(!stone.live) continue;
@@ -394,6 +395,12 @@ void Match::renderIce(const Ice& surface)
                 const float u = std::min(1.f,age/.72f);
                 art->circle(p,28 + 34*u,ink,1-u,3);
             }
+        }
+        // The stone being delivered can leave play. Only mark earlier stones.
+        if(protectedIce && (!moving || &stone!=&surface.stones.back()))
+        {
+            art->circle(p,34,ink,1,7);
+            art->circle(p,32,WARNING,1,3.5f);
         }
         rock(p,stone.side,stone.angle);
     }
@@ -598,13 +605,28 @@ void Match::renderControls()
                 (shot.curl < 0 ? "% left" : "% right"),1316,659,253,1.18f,SELECT);
         ui.text(signedPercent(shot.trim),1610,659,245,1.18f,TEXT);
     }
-    ui.box(1316,713,564,125,ice.sweeping ? BG_SELECT : BG_PANEL);
-    hints.render(m_frameId,font,1336,728,25,{{SDLK_SPACE,SDL_GAMEPAD_BUTTON_SOUTH,"hold to sweep"}});
-    if(canReplay()) hints.render(m_frameId,font,1650,728,25,{{SDLK_R,SDL_GAMEPAD_BUTTON_NORTH,"replay"}});
-    const bool protection = protectedShot() && phase!=Phase::Result;
-    ui.text(protection ? "Protected stones • No removals" :
-            ice.contact && moving ? "Sweeping ends on contact." : "Slightly more glide and less curl.",
-            1340,806,511,.82f,protection ? WARNING : TEXT_DIM);
+    const bool showRule = sideCount==2 && !contest && rules.protect && !endComplete;
+    if(showRule)
+    {
+        const bool locked=protectedShot();
+        const int delivery=sides[0].used+sides[1].used+1;
+        ui.box(1316,699,564,87,locked ? WARNING : BG_SELECT);
+        ui.text(locked ? "STONES PROTECTED" : "TAKEOUTS ALLOWED",
+                1336,724,395,1.03f,locked ? BG : SELECT);
+        if(locked)
+            ui.text(number(delivery)+" / 3",1859,724,110,1.03f,BG,Align::Right);
+        ui.text(locked ? "Keep ringed stones in play until delivery 4." :
+                phase==Phase::Result && delivery==4 ? "The next throw is delivery 4." :
+                ice.contact && moving ? "Sweeping ends on contact." : "Sweep for more glide and less curl.",
+                1336,763,523,.78f,locked ? BG : TEXT);
+    }
+    const float y=showRule ? 792 : 713;
+    ui.box(1316,y,564,showRule ? 68 : 125,ice.sweeping ? BG_SELECT : BG_PANEL);
+    const float hintY=y+(showRule ? 7 : 15);
+    hints.render(m_frameId,font,1336,hintY,25,{{SDLK_SPACE,SDL_GAMEPAD_BUTTON_SOUTH,"hold to sweep"}});
+    if(canReplay()) hints.render(m_frameId,font,1650,hintY,25,{{SDLK_R,SDL_GAMEPAD_BUTTON_NORTH,"replay"}});
+    if(!showRule) ui.text(ice.contact && moving ? "Sweeping ends on contact." : "Slightly more glide and less curl.",
+                          1340,806,511,.82f,TEXT_DIM);
 }
 
 void Match::renderReplay()

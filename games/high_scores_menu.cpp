@@ -81,7 +81,7 @@ void MainMenu::renderHighScores()
         const auto color = rank == 0 ? Palette::WARNING : Palette::TEXT;
         label(std::to_string(rank + 1), 180, y, 160, color);
         label(row.name, 380, y, 750, Palette::TEXT);
-        label(std::to_string(row.value), 1160, y, 260, color);
+        label(HighScores::formatValue(board.metric,row.value), 1160, y, 260, color);
         label(row.date, 1450, y, 290, Palette::TEXT, 0.9f);
     }
     if(pages(board) > 1)

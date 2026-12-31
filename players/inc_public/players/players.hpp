@@ -32,7 +32,7 @@ typedef size_t PlayerID;
 typedef size_t TeamID;
 
 /** Maximum number of teams the module can track. */
-#define MAX_NUM_TEAMS       4
+#define MAX_NUM_TEAMS       6
 
 struct Team
 {

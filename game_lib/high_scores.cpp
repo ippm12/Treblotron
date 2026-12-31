@@ -34,7 +34,8 @@ constexpr Measure measures[] = {
     {Metric::FleetDarts, "dartfleet.darts", "Dartfleet   /   Fewest darts to win", "DARTS", true},
     {Metric::GolfStrokes, "minigolf.strokes", "Mini Golf   /   Lowest round", "STROKES", true},
     {Metric::GolfHole, "minigolf.hole", "Mini Golf   /   Best hole", "STROKES", true},
-    {Metric::CurlingEnd, "curling.end", "Curling   /   Best end", "POINTS", false}
+    {Metric::CurlingEnd, "curling.end", "Curling   /   Best end", "POINTS", false},
+    {Metric::TerritoryPoints, "territory.points", "Territory Wars   /   Best match", "POINTS", false}
 };
 
 const Measure& measure(Metric metric)
@@ -141,6 +142,15 @@ constexpr auto filename = "config/high_scores.json";
 
 const char* title(Metric metric) { return measure(metric).title; }
 const char* unit(Metric metric) { return measure(metric).unit; }
+std::string formatValue(Metric metric, int value)
+{
+    if(metric != Metric::TerritoryPoints) return std::to_string(value);
+    // Territory awards hundredths of a point. Store them as integers so
+    // persistent ranking and the on-screen tie rules agree.
+    char text[32];
+    std::snprintf(text,sizeof(text),"%.2f",value/100.);
+    return text;
+}
 bool lastSaveFailed() { return saveFailed; }
 
 bool load(std::vector<Board>& boards)

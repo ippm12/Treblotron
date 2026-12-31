@@ -7,6 +7,7 @@
 #include "x01.hpp"
 #include "cricket.hpp"
 #include "curling.hpp"
+#include "territory.hpp"
 #include "dartfleet.hpp"
 #include "minigolf.hpp"
 #include "players/players.hpp"
@@ -58,7 +59,7 @@ int main(int argc, char**)
     auto menu = std::make_shared<MainMenu>();
     assert(gm.loadGame(menu) == STATUS_OK);
     capture(gm, "home", bench);
-    assert(menu->m_gameCount >= 5);
+    assert(menu->m_gameCount >= 6);
     assert(menu->m_logo != INVALID_IMAGE_ID);
     for(int i = 0; i < menu->m_gameCount; ++i)
         assert(menu->m_cards[i].cover != INVALID_IMAGE_ID);
@@ -71,6 +72,14 @@ int main(int argc, char**)
         assert(menu->m_selectedGameIndex == static_cast<size_t>(i));
         const auto name = "setup-" + std::to_string(i);
         capture(gm, name.c_str(), false);
+        if(getRegisteredGames()[i].name == "Territory Wars")
+        {
+            menu->m_settingChoices[6]=2;
+            menu->m_settingsCursor=6;
+            capture(gm,"territory-setup",false);
+            menu->m_settingChoices[6]=3;
+            capture(gm,"territory-random",false);
+        }
         if(getRegisteredGames()[i].name == "Curling")
         {
             capture(gm, "curling-setup", false);
@@ -109,9 +118,91 @@ int main(int argc, char**)
     capture(gm, "players", false);
 
     {
+        Territory::Rules options;
+        options.bonus=Territory::Bonus::Ring;
+        options.rounds=3;
+        auto match=std::make_shared<Territory::Match>(options);
+        assert(gm.loadGame(match)==STATUS_OK);
+        capture(gm,"territory-opening",false);
+        auto dart = [&](float angle,float radius) {
+            match->onDartPositionCalculated(angle,radius);
+            match->update(0);
+            match->update(.55f);
+        };
+        dart(-35,.53f);
+        capture(gm,"territory-bull",false);
+        dart(2,.13f);
+        dart(130,.79f);
+        match->onDartsCollected();
+        dart(28,.78f); dart(-160,.39f);
+        capture(gm,"territory",bench);
+        match->onDartPositionCalculated(-42,.52f);
+        match->update(0);
+        match->update(.21f);
+        assert(match->hit.removed==1);
+        capture(gm,"territory-blast",bench);
+        match->onDartsCollected();
+        dart(-128,.72f); dart(90,.22f); dart(-10,.89f);
+        match->onDartsCollected();
+        dart(-60,.7f); dart(5,.84f); dart(125,.29f);
+        match->onDartsCollected();
+        dart(29,.78f); dart(44,.66f); dart(-177,.44f);
+        match->onDartsCollected();
+        dart(40,.54f); dart(0,.05f); dart(15,.09f);
+        match->onDartsCollected();
+        match->update(.9f);
+        assert(match->finished);
+        capture(gm,"territory-finish",false);
+        match->onKeyDown(SDLK_S);
+        capture(gm,"territory-stats",false);
+        match->onGamepadButton(SDL_GAMEPAD_BUTTON_NORTH,true);
+        assert(match->replay.playing && !match->showStats);
+        capture(gm,"territory-replay-start",false);
+        for(int i=0;i<29;++i) match->update(.1f);
+        capture(gm,"territory-replay",bench);
+        match->onKeyDown(SDLK_ESCAPE);
+        assert(!match->replay.playing && match->finished);
+        gm.unloadGame();
+    }
+    {
+        Territory::Rules options;
+        options.bonus=Territory::Bonus::Random;
+        auto match=std::make_shared<Territory::Match>(options);
+        assert(gm.loadGame(match)==STATUS_OK);
+        auto dart=[&](float angle,float radius) {
+            match->onDartPositionCalculated(angle,radius);
+            match->update(0);
+            match->update(.29f);
+        };
+        dart(90,.6f);
+        capture(gm,"territory-lost",bench);
+        dart(0,.08f);
+        match->onDartsCollected();
+        dart(180,.08f);
+        capture(gm,"territory-return",false);
+        dart(0,0);
+        assert(match->hit.removed==2);
+        capture(gm,"territory-multi",false);
+        gm.unloadGame();
+    }
+
+    {
         auto match = std::make_shared<Curling::Match>(Curling::Mode::Singles,3,4,Curling::Layout::Standard);
         assert(gm.loadGame(match) == STATUS_OK);
         capture(gm,"curling-opening",false);
+        for(int i=0;i<3;++i)
+        {
+            assert(match->protectedShot());
+            match->onMissedThrow();
+            match->onDartsCollected();
+            for(int j=0;j<24;++j) match->update(.1f);
+            if(i==1) capture(gm,"curling-protected",false);
+        }
+        assert(!match->protectedShot());
+        capture(gm,"curling-takeouts",false);
+        gm.unloadGame();
+        match=std::make_shared<Curling::Match>(Curling::Mode::Singles,3,4,Curling::Layout::Standard);
+        assert(gm.loadGame(match)==STATUS_OK);
         match->end = 2;
         match->sides[0].ends = {2};
         match->sides[1].ends = {0};
@@ -402,6 +493,43 @@ int main(int argc, char**)
     capture(gm, "scorecard-final", false);
     gm.unloadGame();
     golf.reset(); c.reset(); x.reset(); fleet.reset(); menu.reset();
+    {
+        for(const auto* name:{"Jordan","Taylor"}) assert(createPlayer(name)!=INVALID_PLAYER_ID);
+        for(int i=0;i<6;++i)
+        {
+            auto id=getPlayerByIndex(i);
+            auto team=createTeam(getPlayerName(id));
+            assert(team!=INVALID_TEAM_ID && setPlayerTeam(id,team)==STATUS_OK);
+        }
+        Territory::Rules rules;
+        rules.teams=true;
+        rules.starts=3;
+        rules.rounds=15;
+        rules.bonus=Territory::Bonus::Random;
+        rules.blastMM=10;
+        auto game=std::make_shared<Territory::Match>(rules);
+        assert(gm.loadGame(game)==STATUS_OK && game->count==6);
+        for(int i=0;i<90;++i)
+        {
+            for(int j=0;j<3;++j)
+                game->onDartPositionCalculated((i*3+j)*137.51f,.98f*std::sqrt((i*3+j)/270.f));
+            game->onDartsCollected();
+            game->update(.8f);
+            if(i==84) capture(gm,"territory-six",bench);
+        }
+        assert(game->finished && game->history.size()==15);
+        capture(gm,"territory-six-finish",false);
+        game->onKeyDown(SDLK_S);
+        capture(gm,"territory-six-stats",false);
+        game->onKeyDown(SDLK_R);
+        game->onKeyDown(SDLK_RIGHT);
+        game->onKeyDown(SDLK_RIGHT);
+        for(int i=0;i<500 && game->replay.cursor<game->log.size();++i) game->update(.25f);
+        assert(game->replay.cursor==270 && game->replay.total==game->total);
+        for(int i=0;i<6;++i)
+            assert(game->replay.map.scores[i].points()==game->map.scores[i].points());
+        gm.unloadGame();
+    }
     gm.shutdown();
     shutdownPlayersModule();
     shutdownFrameModule();

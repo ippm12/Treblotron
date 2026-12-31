@@ -13,6 +13,7 @@ struct DartCollectionState {
     Mode mode = Mode::Detecting;
     bool boardClear = true;
     unsigned throwsUsed = 0;
+    bool collectionOnly = false;
     bool handWasPresent = false;
     int observations = 0;
     Clock::time_point handSince{};
@@ -42,6 +43,7 @@ struct DartCollectionState {
             handWasPresent = false;
             boardClear = true;
             throwsUsed = 0;
+            collectionOnly = false;
             return Action::FinishedRemoving;
         }
         if(hand != Hand::Absent) {
@@ -75,12 +77,12 @@ struct DartCollectionState {
         return full() ? Action::SuppressDarts : Action::TrackDarts;
     }
 
-    constexpr bool full() const { return throwsUsed >= DARTS_PER_VISIT; }
+    constexpr bool full() const { return collectionOnly || throwsUsed >= DARTS_PER_VISIT; }
     constexpr bool checkDue(Clock::time_point now, int holdMs) const {
         if(retryAt) return now >= *retryAt;
         return quietSince && now - *quietSince >= std::chrono::milliseconds(holdMs);
     }
-    // After throw three, wait for a complete pickup and hand-free interval.
+    // After the last throw, wait for a complete pickup and hand-free interval.
     // Check for leftover darts only at the handoff, never to score a fourth.
     constexpr bool needsDartInference(Hand hand, Clock::time_point now, int holdMs) const {
         if(hand != Hand::Absent) return false;

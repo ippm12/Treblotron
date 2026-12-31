@@ -501,6 +501,7 @@ Status GameManager::unloadGame()
 
         // Disconnect vision callbacks
         setVisionCallbacks(nullptr, nullptr, nullptr);
+        setVisionCollectionOnly(false);
         m_resumeCollection = false;
 
         // Disconnect mouse click handler
@@ -583,6 +584,9 @@ void GameManager::tick()
     if(m_currentGame != nullptr)
     {
         if(!m_paused) m_currentGame->update(deltaTime);
+        // The last shot may still be animating. Its HUD can show zero darts
+        // before or after pickup, so use the game's actual collection state.
+        setVisionCollectionOnly(!m_resumeCollection && m_currentGame->awaitingCollection());
 
         renderQueueClearFrame(m_frameId, Palette::BG.r, Palette::BG.g, Palette::BG.b);
         if(!m_paused && !m_settingsOpen) m_currentGame->render();
